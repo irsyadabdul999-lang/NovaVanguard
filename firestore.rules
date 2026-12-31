@@ -1,0 +1,99 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+    
+    // ========================================
+    // Collection 1: players/{uid}
+    // Private read-only access - owner can read their own document
+    // Backend-authoritative: all writes forbidden from client
+    // Requirement: 7.1
+    // ========================================
+    match /players/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false; // Cloud Functions only
+    }
+    
+    // ========================================
+    // Collection 2: public_profiles/{uid}
+    // Public authenticated read - any authenticated user can read
+    // Backend-authoritative: all writes forbidden from client
+    // Requirements: 7.3, 7.4, 7.5
+    // ========================================
+    match /public_profiles/{uid} {
+      allow read: if isAuthenticated();
+      allow write: if false; // Cloud Functions only
+    }
+    
+    // ========================================
+    // Collection 3: leaderboard/{uid}
+    // Public authenticated read - any authenticated user can read
+    // Backend-authoritative: all writes forbidden from client
+    // Requirements: 7.6, 7.7
+    // ========================================
+    match /leaderboard/{uid} {
+      allow read: if isAuthenticated();
+      allow write: if false; // Cloud Functions only
+    }
+    
+    // ========================================
+    // Collection 4: usernames/{displayNameLower}
+    // Get-only access - prevent enumeration (no list queries)
+    // Backend-authoritative: all writes forbidden from client
+    // Requirements: 7.9, 7.10
+    // ========================================
+    match /usernames/{displayNameLower} {
+      allow get: if isAuthenticated();
+      allow list: if false; // Prevent enumeration
+      allow write: if false; // Cloud Functions only
+    }
+    
+    // ========================================
+    // Collection 5: runs/{runId}
+    // Admin-only access - completely forbidden from client
+    // Backend-authoritative: Cloud Functions only
+    // Requirement: 7.11
+    // ========================================
+    match /runs/{runId} {
+      allow read, write: if false; // Cloud Functions only
+    }
+    
+    // ========================================
+    // Collection 6: suspicious_runs/{runId}
+    // Admin-only access - completely forbidden from client
+    // Backend-authoritative: Cloud Functions only
+    // Requirement: 7.12
+    // ========================================
+    match /suspicious_runs/{runId} {
+      allow read, write: if false; // Cloud Functions only
+    }
+    
+    // ========================================
+    // Collection 7: rate_limits/{uid}
+    // Admin-only access - completely forbidden from client
+    // Backend-authoritative: Cloud Functions only
+    // Requirement: 7.13
+    // ========================================
+    match /rate_limits/{uid} {
+      allow read, write: if false; // Cloud Functions only
+    }
+    
+    // ========================================
+    // Collection 8: Default Fallback
+    // Deny-all rule for any unmatched collection paths
+    // Requirement: 7.15
+    // ========================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
