@@ -6,6 +6,9 @@ node_modules/
 .env.local
 .env.*.local
 
+# Firebase credentials (JANGAN COMMIT!)
+firebase-applet-config.json
+
 # Build outputs
 dist/
 build/
@@ -16,8 +19,7 @@ firebase-debug.log
 firestore-debug.log
 ui-debug.log
 
-# IDE & AI Studio
-.aistudio/
+# IDE
 .vscode/
 .idea/
 *.swp

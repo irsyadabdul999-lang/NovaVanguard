@@ -1,5 +1,6 @@
 {
   "firestore": {
+    "database": "(default)",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
@@ -20,6 +21,7 @@
     }
   ],
   "hosting": {
+    "site": "vanguardnova",
     "public": "dist",
     "ignore": [
       "firebase.json",

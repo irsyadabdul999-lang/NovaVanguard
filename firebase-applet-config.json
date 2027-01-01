@@ -1,11 +1,11 @@
 {
-  "projectId": "climbing-variety-zpnh2",
-  "appId": "1:525892208652:web:ee145144a2a55f5f24c629",
-  "apiKey": "AIzaSyBaXNY28BYAolArnsMywZS0ZB8UMqQilpU",
-  "authDomain": "climbing-variety-zpnh2.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-novavanguard-1b67d9e8-ab39-49f1-ac4d-c0afbb7ffdab",
-  "storageBucket": "climbing-variety-zpnh2.firebasestorage.app",
-  "messagingSenderId": "525892208652",
+  "projectId": "nova-vanguard-45adb",
+  "appId": "1:545914540726:web:da0de210475a95b3a44c17",
+  "apiKey": "AIzaSyCT4WLJ1jcWKUpS6jwOpUcisJKRBkjXVEg",
+  "authDomain": "nova-vanguard-45adb.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "nova-vanguard-45adb.firebasestorage.app",
+  "messagingSenderId": "545914540726",
   "measurementId": "",
   "oAuthClientId": "525892208652-odnovs27dkel6vln9642989otn0fm56m.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
