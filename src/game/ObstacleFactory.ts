@@ -1,7 +1,16 @@
 import * as THREE from 'three';
 import type { ObstacleKind } from '../types';
 import { BOSS_DEFS } from '../data/bosses';
-import { makeCrystalTexture, makeMagmaTextures, makeMetalTexture, makeParticleSprite, makeRockTextures, makeSolarPanelTexture } from './TextureGenerator';
+import {
+  makeCrystalTextures,
+  makeGratingMaps,
+  makeMagmaTextures,
+  makeMetalMaps,
+  makeParticleSprite,
+  makeRockTextures,
+  makeShipGlowEmissiveMap,
+  makeSolarPanelTexture,
+} from './TextureGenerator';
 
 /** one boss weak point: local offset (ox, oy, oz) inside the boss group, its own HP (`maxHp` at spawn), alive flag and hit-flash */
 export interface WeakPoint { mesh: THREE.Mesh; ox: number; oy: number; oz: number; alive: boolean; flash: number; baseScale: number; hp: number; maxHp: number }
@@ -59,6 +68,7 @@ export class Obstacle {
     this.encountered = false;
     this.tier = 1; this.enraged = false; this.overdrive = false; this.timer = 0; this.timerMax = 0; this.bossDamageTaken = false;
     this.nodeHp = 1; this.cols.length = 0; this.bx2 = 0; this.age2 = 0; this.moveT = 0;
+    if (this.parts.plates) this.parts.plates.visible = true;
     this.weak.forEach((w) => { w.alive = true; w.flash = 0; w.hp = w.maxHp = 1; w.mesh.visible = true; w.mesh.scale.setScalar(w.baseScale); });
     this.group.visible = true;
     this.group.scale.setScalar(1);
@@ -68,14 +78,40 @@ export class Obstacle {
   setEnrage(on: boolean): void {
     this.enraged = on;
     const m = this.bossMats;
-    if (m.accent) m.accent.emissiveIntensity = on ? 2.2 : 0.9;
-    if (m.hull) m.hull.emissiveIntensity = on ? 1.4 : 0.6;
+    if (m.accent) m.accent.emissiveIntensity = on ? 2.2 : 1.0;
+    if (m.hull) m.hull.emissiveIntensity = on ? 1.55 : 0.75;
     if (m.weak) m.weak.emissiveIntensity = on ? 2.4 : 1.6;
     if (m.glow) { m.glow.color.set(on ? '#f43f5e' : BOSS_DEFS[this.variant]?.accent ?? '#f43f5e'); m.glow.opacity = on ? 0.55 : 0.3; }
   }
 }
 
 type Builder = (o: Obstacle, geos: THREE.BufferGeometry[], mats: THREE.Material[]) => void;
+
+function bevelBoxGeo(w: number, h: number, d: number, bevel = 0.08): THREE.ExtrudeGeometry {
+  const hw = Math.max(0.05, w * 0.5 - bevel);
+  const hh = Math.max(0.05, h * 0.5 - bevel);
+  const ch = Math.min(hw, hh) * 0.28;
+  const s = new THREE.Shape();
+  s.moveTo(-hw + ch, -hh);
+  s.lineTo(hw - ch, -hh);
+  s.lineTo(hw, -hh + ch);
+  s.lineTo(hw, hh - ch);
+  s.lineTo(hw - ch, hh);
+  s.lineTo(-hw + ch, hh);
+  s.lineTo(-hw, hh - ch);
+  s.lineTo(-hw, -hh + ch);
+  s.closePath();
+  const len = Math.max(0.1, d - bevel * 2);
+  const g = new THREE.ExtrudeGeometry(s, {
+    depth: len,
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 1,
+  });
+  g.translate(0, 0, -len * 0.5);
+  return g;
+}
 
 export class ObstacleFactory {
   private pools = new Map<string, Obstacle[]>();
@@ -97,37 +133,182 @@ export class ObstacleFactory {
   }
 
   constructor(private scene: THREE.Scene) {
-    const G = (g: THREE.BufferGeometry): THREE.BufferGeometry => { this.geos.push(g); return g; };
+    const G = <T extends THREE.BufferGeometry>(g: T): T => { this.geos.push(g); return g; };
     const M = <T extends THREE.Material>(m: T): T => { this.mats.push(m); return m; };
 
-    // ── shared materials ─────────────────────────────────────────────────────
+    // ── shared PBR materials ─────────────────────────────────────────────────
     const rockTex = makeRockTextures(256);
-    const rockMat = M(new THREE.MeshStandardMaterial({ map: rockTex.map, bumpMap: rockTex.bumpMap, bumpScale: 0.6, roughnessMap: rockTex.roughnessMap, roughness: 0.95, metalness: 0.02, color: '#b9b2a7' }));
-    const darkRockMat = M(new THREE.MeshStandardMaterial({ map: rockTex.map, bumpMap: rockTex.bumpMap, bumpScale: 0.5, roughness: 0.9, metalness: 0.05, color: '#5c5853' }));
+    const rockMat = M(new THREE.MeshStandardMaterial({
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughnessMap: rockTex.roughnessMap,
+      aoMap: rockTex.aoMap,
+      aoMapIntensity: 0.85,
+      roughness: 1.0,
+      metalness: 0.04,
+      color: '#c4bdb1',
+    }));
+    const darkRockMat = M(new THREE.MeshStandardMaterial({
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughnessMap: rockTex.roughnessMap,
+      aoMap: rockTex.aoMap,
+      aoMapIntensity: 0.85,
+      roughness: 1.0,
+      metalness: 0.06,
+      color: '#6b6560',
+    }));
     const magmaTex = makeMagmaTextures();
     // emissive intensities are capped so nothing feeds the bloom pass harder than the threshold
-    const magmaMat = M(new THREE.MeshStandardMaterial({ map: magmaTex.map, emissiveMap: magmaTex.emissiveMap, emissive: '#ff6a00', emissiveIntensity: 1.2, roughness: 0.9, metalness: 0.02, bumpMap: rockTex.bumpMap, bumpScale: 0.4 }));
-    const crystalMat = M(new THREE.MeshStandardMaterial({ map: makeCrystalTexture(), color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.9, metalness: 0.6, roughness: 0.25 }));
-    this.ironMat = M(new THREE.MeshStandardMaterial({ map: makeMetalTexture(), color: '#9aa3ad', metalness: 0.95, roughness: 0.32 }));
+    const magmaMat = M(new THREE.MeshStandardMaterial({
+      map: magmaTex.map,
+      emissiveMap: magmaTex.emissiveMap,
+      normalMap: magmaTex.normalMap,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      roughnessMap: magmaTex.roughnessMap,
+      emissive: '#ff6a00',
+      emissiveIntensity: 1.2,
+      roughness: 1.0,
+      metalness: 0.04,
+    }));
+    const crystalTex = makeCrystalTextures();
+    const crystalMat = M(new THREE.MeshStandardMaterial({
+      map: crystalTex.map,
+      normalMap: crystalTex.normalMap,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: crystalTex.roughnessMap,
+      color: '#fbbf24',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.85,
+      metalness: 0.55,
+      roughness: 1.0,
+    }));
+    const metalMaps = makeMetalMaps();
+    const grateMaps = makeGratingMaps();
+    const bossEmissive = makeShipGlowEmissiveMap();
+
+    this.ironMat = M(new THREE.MeshStandardMaterial({
+      map: metalMaps.map,
+      normalMap: metalMaps.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: metalMaps.roughnessMap,
+      metalnessMap: metalMaps.metalnessMap,
+      aoMap: metalMaps.aoMap,
+      aoMapIntensity: 0.85,
+      color: '#aeb6c2',
+      metalness: 1.0,
+      roughness: 1.0,
+      envMapIntensity: 0.95,
+    }));
     const ironMat = this.ironMat;
-    const ironPlateMat = M(new THREE.MeshStandardMaterial({ color: '#4b5563', metalness: 0.9, roughness: 0.4 }));
-    const mineMat = M(new THREE.MeshStandardMaterial({ color: '#2a2f3a', metalness: 0.85, roughness: 0.35 }));
-    const spikeMat = M(new THREE.MeshStandardMaterial({ color: '#6b7280', metalness: 0.9, roughness: 0.3 }));
+    const ironPlateMat = M(new THREE.MeshStandardMaterial({
+      map: metalMaps.map,
+      normalMap: metalMaps.normalMap,
+      roughnessMap: metalMaps.roughnessMap,
+      metalnessMap: metalMaps.metalnessMap,
+      color: '#6b7280',
+      metalness: 1.0,
+      roughness: 1.0,
+    }));
+    const mineMat = M(new THREE.MeshStandardMaterial({
+      map: metalMaps.map,
+      normalMap: metalMaps.normalMap,
+      roughnessMap: metalMaps.roughnessMap,
+      metalnessMap: metalMaps.metalnessMap,
+      color: '#464f5e',
+      metalness: 1.0,
+      roughness: 1.0,
+    }));
+    const spikeMat = M(new THREE.MeshStandardMaterial({ color: '#7a8494', metalness: 0.88, roughness: 0.28 }));
     const mineLightMat = M(new THREE.MeshStandardMaterial({ color: '#3b0a0a', emissive: '#ff2d2d', emissiveIntensity: 1.3 }));
-    this.satMat = M(new THREE.MeshStandardMaterial({ color: '#8a94a3', metalness: 0.9, roughness: 0.35 }));
+    this.satMat = M(new THREE.MeshStandardMaterial({
+      map: metalMaps.map,
+      normalMap: metalMaps.normalMap,
+      roughnessMap: metalMaps.roughnessMap,
+      metalnessMap: metalMaps.metalnessMap,
+      color: '#9aa4b4',
+      metalness: 1.0,
+      roughness: 1.0,
+    }));
     const satMat = this.satMat;
-    const panelMat = M(new THREE.MeshStandardMaterial({ map: makeSolarPanelTexture(), metalness: 0.6, roughness: 0.35, color: '#3b82f6' }));
-    const cometMat = M(new THREE.MeshStandardMaterial({ color: '#dff6ff', emissive: '#38bdf8', emissiveIntensity: 0.9, roughness: 0.2, metalness: 0.1 }));
-    const cometRockMat = M(new THREE.MeshStandardMaterial({ map: rockTex.map, bumpMap: rockTex.bumpMap, bumpScale: 0.5, roughness: 0.9, metalness: 0.05, color: '#6b7280', emissive: '#0c4a6e', emissiveIntensity: 0.4 }));
+    const panelMat = M(new THREE.MeshStandardMaterial({ map: makeSolarPanelTexture(), metalness: 0.65, roughness: 0.28, color: '#3b82f6' }));
+    const cometMat = M(new THREE.MeshStandardMaterial({ color: '#dff6ff', emissive: '#38bdf8', emissiveIntensity: 0.9, roughness: 0.18, metalness: 0.1 }));
+    const cometRockMat = M(new THREE.MeshStandardMaterial({
+      map: rockTex.map,
+      normalMap: rockTex.normalMap,
+      roughnessMap: rockTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.05,
+      color: '#7c8492',
+      emissive: '#0c4a6e',
+      emissiveIntensity: 0.4,
+    }));
     const cometTailMat = M(new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide }));
-    const droneMat = M(new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.8, roughness: 0.35 }));
+    const droneMat = M(new THREE.MeshStandardMaterial({
+      map: metalMaps.map,
+      normalMap: metalMaps.normalMap,
+      roughnessMap: metalMaps.roughnessMap,
+      metalnessMap: metalMaps.metalnessMap,
+      color: '#4b5563',
+      metalness: 1.0,
+      roughness: 1.0,
+    }));
     const droneGlow = M(new THREE.MeshStandardMaterial({ color: '#200', emissive: '#f43f5e', emissiveIntensity: 1.5 }));
     const anomalyMat = M(new THREE.MeshBasicMaterial({ color: '#a855f7', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     const blackMat = M(new THREE.MeshBasicMaterial({ color: '#05030a' }));
-    this.bossMatT = M(new THREE.MeshStandardMaterial({ color: '#55657c', metalness: 0.8, roughness: 0.35, emissive: '#1e293b', emissiveIntensity: 0.6 }));
-    this.bossAccentT = M(new THREE.MeshStandardMaterial({ color: '#7f1d1d', metalness: 0.6, roughness: 0.4, emissive: '#f43f5e', emissiveIntensity: 0.9 }));
-    this.weakMatT = M(new THREE.MeshStandardMaterial({ color: '#300', emissive: '#fbbf24', emissiveIntensity: 1.6, roughness: 0.3, metalness: 0.2 }));
-    const gateMat = M(new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.85, roughness: 0.3, emissive: '#f43f5e', emissiveIntensity: 0.35 }));
+    this.bossMatT = M(new THREE.MeshStandardMaterial({
+      color: '#6e7e96',
+      map: metalMaps.map,
+      normalMap: metalMaps.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: metalMaps.roughnessMap,
+      metalnessMap: metalMaps.metalnessMap,
+      aoMap: metalMaps.aoMap,
+      aoMapIntensity: 0.9,
+      metalness: 1.0,
+      roughness: 1.0,
+      emissive: '#38bdf8',
+      emissiveMap: bossEmissive,
+      emissiveIntensity: 0.75,
+      envMapIntensity: 0.95,
+    }));
+    this.bossAccentT = M(new THREE.MeshStandardMaterial({
+      color: '#9f2c2c',
+      map: metalMaps.map,
+      normalMap: metalMaps.normalMap,
+      roughnessMap: metalMaps.roughnessMap,
+      metalnessMap: metalMaps.metalnessMap,
+      metalness: 1.0,
+      roughness: 1.0,
+      emissive: '#f43f5e',
+      emissiveMap: bossEmissive,
+      emissiveIntensity: 1.0,
+      envMapIntensity: 0.9,
+    }));
+    this.weakMatT = M(new THREE.MeshStandardMaterial({ color: '#300', emissive: '#fbbf24', emissiveIntensity: 1.6, roughness: 0.28, metalness: 0.2 }));
+    const bossGrateMat = M(new THREE.MeshStandardMaterial({
+      color: '#94a3b8',
+      map: grateMaps.map,
+      alphaMap: grateMaps.alphaMap,
+      alphaTest: 0.45,
+      metalness: 0.86,
+      roughness: 0.34,
+      side: THREE.DoubleSide,
+    }));
+    const gateMat = M(new THREE.MeshStandardMaterial({
+      map: metalMaps.map,
+      normalMap: metalMaps.normalMap,
+      roughnessMap: metalMaps.roughnessMap,
+      metalnessMap: metalMaps.metalnessMap,
+      color: '#526072',
+      metalness: 1.0,
+      roughness: 1.0,
+      emissive: '#f43f5e',
+      emissiveMap: bossEmissive,
+      emissiveIntensity: 0.75,
+    }));
     const spriteTex = makeParticleSprite();
 
     for (let v = 0; v < 4; v++) {
@@ -146,7 +327,7 @@ export class ObstacleFactory {
     const shardGeo = G(new THREE.OctahedronGeometry(0.3, 0));
     const spikeGeo = G(new THREE.ConeGeometry(0.12, 0.5, 6));
     const panelGeo = G(new THREE.BoxGeometry(2.0, 0.05, 1.1));
-    const pylonGeo = G(new THREE.BoxGeometry(0.55, 0.55, 2.6));
+    const pylonGeo = G(bevelBoxGeo(0.55, 0.55, 2.6, 0.05));
     const weakGeo = G(new THREE.SphereGeometry(0.55, 14, 10));
 
     const mk = <T extends THREE.Object3D>(o: Object3DLike, obj: T, name?: string): T => { o.group.add(obj); if (name) o.parts[name] = obj; return obj; };
@@ -154,7 +335,7 @@ export class ObstacleFactory {
 
     const buildRock = (variant: number, radius: number, hitFactor: number): Builder => (o) => {
       const m = new THREE.Mesh(this.rockGeo[variant], rockMat);
-      m.castShadow = false; m.receiveShadow = false;
+      m.castShadow = true; m.receiveShadow = false;
       m.scale.setScalar(radius);
       o.radius = radius * hitFactor;
       mk(o, m, 'body');
@@ -164,13 +345,11 @@ export class ObstacleFactory {
     const rockS = buildRock(2, 0.7, 0.78);
 
     // ── boss helpers ──────────────────────────────────────────────────────────
-    /** weak-point slots: up to 5 per variant; MK tier decides how many are live (see WEAK_PER_TIER). Every slot sits on
-     *  the FRONT of the model (local +z, toward the player) and clear of other parts, so each orb is visible and every
-     *  weapon can reach it — with per-orb HP an unseen orb would make a boss impossible to beat. */
     interface WeakSlot { ox: number; oy: number; oz: number; scale?: number }
-    const bossBase = (o: Obstacle, geos: THREE.BufferGeometry[], mats: THREE.Material[], variant: number, slots: WeakSlot[]): { hull: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial; weak: THREE.MeshStandardMaterial; glow: THREE.SpriteMaterial } => {
+    const bossBase = (o: Obstacle, _geos: THREE.BufferGeometry[], mats: THREE.Material[], variant: number, slots: WeakSlot[]): { hull: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial; weak: THREE.MeshStandardMaterial; glow: THREE.SpriteMaterial } => {
       const def = BOSS_DEFS[variant];
       const hull = this.bossMatT.clone(); mats.push(hull);
+      hull.emissive.set(def.accent);
       const accent = this.bossAccentT.clone(); mats.push(accent);
       accent.color.set(def.accent); accent.emissive.set(def.accent);
       const weak = this.weakMatT.clone(); mats.push(weak);
@@ -193,13 +372,15 @@ export class ObstacleFactory {
       o.radius = 5.2;
       return { hull, accent, weak, glow: glow.material };
     };
-    const box = (geos: THREE.BufferGeometry[], w: number, h: number, d: number): THREE.BoxGeometry => G(new THREE.BoxGeometry(w, h, d)) as THREE.BoxGeometry;
+    const box = (_geos: THREE.BufferGeometry[], w: number, h: number, d: number): THREE.BoxGeometry => G(new THREE.BoxGeometry(w, h, d));
+    const bbox = (w: number, h: number, d: number, bev = 0.08): THREE.ExtrudeGeometry => G(bevelBoxGeo(w, h, d, bev));
 
     this.builders = {
       rockL, rockM, rockS,
       crystal: (o) => {
         const body = new THREE.Mesh(this.rockGeo[3], darkRockMat);
         body.scale.setScalar(1.1);
+        body.castShadow = true;
         mk(o, body, 'body');
         const shards = new THREE.Group();
         for (let i = 0; i < 7; i++) {
@@ -209,6 +390,7 @@ export class ObstacleFactory {
           s.lookAt(0, 0, 0);
           s.scale.set(1, 1.6 + Math.random() * 0.8, 1);
           s.rotateX(Math.PI / 2);
+          s.castShadow = true;
           shards.add(s);
         }
         mk(o, shards, 'crystals');
@@ -217,12 +399,14 @@ export class ObstacleFactory {
       magma: (o) => {
         const body = new THREE.Mesh(this.rockGeo[1], magmaMat);
         body.scale.setScalar(1.25);
+        body.castShadow = true;
         mk(o, body, 'body');
         o.radius = 1.0;
       },
       iron: (o) => {
         const body = new THREE.Mesh(this.rockGeo[0], ironMat);
         body.scale.setScalar(1.25);
+        body.castShadow = true;
         mk(o, body, 'body');
         const plates = new THREE.Group();
         for (let i = 0; i < 3; i++) {
@@ -234,7 +418,8 @@ export class ObstacleFactory {
         o.radius = 1.05;
       },
       mine: (o) => {
-        const body = new THREE.Mesh(G(new THREE.SphereGeometry(0.55, 14, 10)), mineMat);
+        const body = new THREE.Mesh(G(new THREE.SphereGeometry(0.55, 16, 12)), mineMat);
+        body.castShadow = true;
         mk(o, body, 'body');
         const spikes = new THREE.Group();
         for (let i = 0; i < 8; i++) {
@@ -252,7 +437,8 @@ export class ObstacleFactory {
         o.radius = 0.72;
       },
       satellite: (o) => {
-        const beam = new THREE.Mesh(G(new THREE.BoxGeometry(4.4, 0.35, 0.35)), satMat);
+        const beam = new THREE.Mesh(bbox(4.4, 0.35, 0.35, 0.04), satMat);
+        beam.castShadow = true;
         mk(o, beam, 'body');
         for (const s of [-1, 1]) {
           const p = new THREE.Mesh(panelGeo, panelMat);
@@ -275,8 +461,7 @@ export class ObstacleFactory {
         }
         o.radius = 0; // gate itself is not a solid body; beam is handled separately
       },
-      comet: (o, geos) => {
-        // readable hazard: a crisp rock silhouette with a thin icy crust, a modest halo and a sharp tail
+      comet: (o) => {
         const head = new THREE.Mesh(this.rockGeo[2], cometRockMat);
         head.scale.setScalar(0.82);
         mk(o, head, 'body');
@@ -288,7 +473,7 @@ export class ObstacleFactory {
         o.group.add(glow);
         o.parts.glow = glow;
         const tail = new THREE.Mesh(G(new THREE.ConeGeometry(0.42, 3.4, 8, 1, true)), cometTailMat);
-        tail.rotation.x = -Math.PI / 2; // apex toward -z (behind the comet)
+        tail.rotation.x = -Math.PI / 2;
         tail.position.z = -1.7;
         o.group.add(tail);
         o.parts.tail = tail;
@@ -301,10 +486,10 @@ export class ObstacleFactory {
       },
       drone: (o) => {
         const body = new THREE.Mesh(G(new THREE.ConeGeometry(0.32, 1.3, 6)), droneMat);
-        body.rotation.x = Math.PI / 2; // tip toward +z (the player)
+        body.rotation.x = Math.PI / 2;
         mk(o, body, 'body');
         for (const s of [-1, 1]) {
-          const w = new THREE.Mesh(G(new THREE.BoxGeometry(0.9, 0.04, 0.4)), droneMat);
+          const w = new THREE.Mesh(bbox(0.9, 0.06, 0.4, 0.015), droneMat);
           w.position.x = s * 0.5;
           o.group.add(w);
         }
@@ -329,8 +514,7 @@ export class ObstacleFactory {
 
       // ── Sector bosses (one pool + builder per variant) ──────────────────────
       'boss:0': (o, geos, mats) => {
-        // Bastion Dreadnought — armoured slab with broadside pylons (the classic dreadnought silhouette)
-        // weak points: front face of each pylon, the big core on the hull's front, the belly and the command bridge
+        // Bastion Dreadnought — bevelled slab + rotating radar dish + articulating flank blast shields + radiator grilles
         const m = bossBase(o, geos, mats, 0, [
           { ox: -4.2, oy: 0, oz: 2.4 }, { ox: 4.2, oy: 0, oz: 2.4 }, { ox: 0, oy: 0.55, oz: 3.45, scale: 1.4 },
           { ox: 0, oy: -1.25, oz: 2.55 }, { ox: 0, oy: 2.05, oz: 0.9 },
@@ -343,32 +527,54 @@ export class ObstacleFactory {
         belly.scale.set(1.1, 0.35, 0.9);
         belly.position.y = -0.9;
         o.group.add(belly);
-        for (const s of [-1, 1]) { const prong = new THREE.Mesh(G(new THREE.ConeGeometry(0.5, 2.4, 8)), satMat); prong.position.set(s * 1.6, -0.2, -2.4); prong.rotation.x = -Math.PI / 2; o.group.add(prong); }
-        const spine = new THREE.Mesh(box(geos, 4.6, 0.18, 0.3), m.accent);
+        for (const s of [-1, 1]) {
+          const prong = new THREE.Mesh(G(new THREE.ConeGeometry(0.5, 2.4, 8)), satMat);
+          prong.position.set(s * 1.6, -0.2, -2.4);
+          prong.rotation.x = -Math.PI / 2;
+          o.group.add(prong);
+        }
+        const spine = new THREE.Mesh(bbox(4.6, 0.2, 0.34, 0.04), m.accent);
         spine.position.set(0, 1.0, -1.6);
         o.group.add(spine);
         for (const s of [-1, 1]) {
-          const pylon = new THREE.Mesh(box(geos, 1.6, 1.2, 4.2), m.hull);
+          const pylon = new THREE.Mesh(bbox(1.6, 1.2, 4.2, 0.12), m.hull);
           pylon.position.set(s * 4.2, 0, 0);
+          pylon.castShadow = true;
           o.group.add(pylon);
           const stripe = new THREE.Mesh(box(geos, 0.15, 1.25, 3.6), m.accent);
           stripe.position.set(s * 3.45, 0, 0);
           o.group.add(stripe);
-          const fin = new THREE.Mesh(box(geos, 0.14, 1.4, 1.6), m.hull);
+          const fin = new THREE.Mesh(bbox(0.16, 1.4, 1.6, 0.04), m.hull);
           fin.position.set(s * 4.2, 1.2, 1.4);
           o.group.add(fin);
+          // Perforated radiator grate on rear outer pylon
+          const grate = new THREE.Mesh(G(new THREE.PlaneGeometry(1.1, 1.6)), bossGrateMat);
+          grate.rotation.x = -Math.PI / 2;
+          grate.position.set(s * 4.2, 0.63, -0.9);
+          o.group.add(grate);
+          // Articulated flank blast shield
+          const shield = new THREE.Mesh(bbox(0.22, 0.95, 2.8, 0.04), m.accent);
+          shield.position.set(s * 5.2, 0, -0.2);
+          o.group.add(shield);
+          o.parts[s < 0 ? 'shieldL' : 'shieldR'] = shield;
         }
-        const bridge = new THREE.Mesh(box(geos, 2.4, 0.9, 1.6), m.hull);
+        const bridge = new THREE.Mesh(bbox(2.4, 0.9, 1.6, 0.1), m.hull);
         bridge.position.set(0, 1.2, 0.4);
         o.group.add(bridge);
-        const bridgeGlass = new THREE.Mesh(G(new THREE.SphereGeometry(0.5, 12, 8)), ironMat);
+        const bridgeGlass = new THREE.Mesh(G(new THREE.SphereGeometry(0.5, 14, 10)), ironMat);
         bridgeGlass.position.set(0, 1.75, 0.4);
         bridgeGlass.scale.set(1, 0.6, 1.2);
         o.group.add(bridgeGlass);
+        // Rotating command radar array behind bridge
+        const radar = new THREE.Group();
+        radar.position.set(0, 2.0, -0.5);
+        const rBar = new THREE.Mesh(bbox(1.8, 0.14, 0.28, 0.03), m.accent);
+        radar.add(rBar);
+        o.group.add(radar);
+        o.parts.radar = radar;
       },
       'boss:1': (o, geos, mats) => {
-        // Tempest Weaver — a sleek ion manta: swept blades around a narrow core, plus a spinning halo
-        // weak points: one on each blade's top, the big eye on the core's front, two under the core's front corners
+        // Tempest Weaver — sleek ion manta + dual counter-rotating halos + perforated wing vents
         const m = bossBase(o, geos, mats, 1, [
           { ox: -3.6, oy: 0.45, oz: -0.1 }, { ox: 3.6, oy: 0.45, oz: -0.1 }, { ox: 0, oy: 0.2, oz: 2.45, scale: 1.35 },
           { ox: -1.9, oy: -0.55, oz: 1.1 }, { ox: 1.9, oy: -0.55, oz: 1.1 },
@@ -378,15 +584,21 @@ export class ObstacleFactory {
         core.castShadow = true;
         mk(o, core, 'core');
         for (const s of [-1, 1]) {
-          const blade = new THREE.Mesh(box(geos, 5.2, 0.14, 1.5), m.hull);
+          const blade = new THREE.Mesh(bbox(5.2, 0.16, 1.5, 0.04), m.hull);
           blade.position.set(s * 3.3, 0.15, -0.3);
-          blade.rotation.y = s * 0.5; // swept back
+          blade.rotation.y = s * 0.5;
           blade.rotation.z = s * 0.22;
+          blade.castShadow = true;
           o.group.add(blade);
           const edge = new THREE.Mesh(box(geos, 5.3, 0.06, 0.2), m.accent);
           edge.position.set(s * 3.3, 0.26, 0.4);
           edge.rotation.copy(blade.rotation);
           o.group.add(edge);
+          const vent = new THREE.Mesh(G(new THREE.PlaneGeometry(1.4, 0.65)), bossGrateMat);
+          vent.position.set(s * 2.5, 0.26, -0.5);
+          vent.rotation.x = -Math.PI / 2;
+          vent.rotation.z = blade.rotation.y;
+          o.group.add(vent);
         }
         const nose = new THREE.Mesh(G(new THREE.ConeGeometry(0.6, 2.6, 8)), m.accent);
         nose.position.set(0, 0, -2.4);
@@ -396,11 +608,14 @@ export class ObstacleFactory {
         halo.position.set(0, -0.2, 0.6);
         o.group.add(halo);
         o.parts.halo = halo;
+        const innerRing = new THREE.Mesh(G(new THREE.TorusGeometry(3.4, 0.06, 6, 48)), m.hull);
+        innerRing.position.set(0, -0.2, 0.3);
+        o.group.add(innerRing);
+        o.parts.innerRing = innerRing;
       },
-      'boss:2': (o, geos, mats) => {
-        // Helios Colossus — a captive sun: hot core, corona ring, four solar-sail wings
-        // weak points: front-left / front-right, the big core front and centre, the lower and the upper front
-        const m = bossBase(o, geos, mats, 2, [
+      'boss:2': (o, _geos, mats) => {
+        // Helios Colossus — captive sun + 4 articulating solar aperture petals + perforated radiator sails
+        const m = bossBase(o, _geos, mats, 2, [
           { ox: -2.3, oy: 0.1, oz: 2.2 }, { ox: 2.3, oy: 0.1, oz: 2.2 }, { ox: 0, oy: 0.1, oz: 3.6, scale: 1.4 },
           { ox: 0, oy: -1.85, oz: 2.25 }, { ox: 0, oy: 2.0, oz: 1.95 },
         ]);
@@ -417,20 +632,25 @@ export class ObstacleFactory {
         }
         for (let i = 0; i < 4; i++) {
           const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-          const wing = new THREE.Mesh(box(geos, 1.6, 0.08, 3.4), m.hull);
-          wing.position.set(Math.cos(a) * 4.0, Math.sin(a) * 3.2, 0.2);
-          wing.rotation.z = a + Math.PI / 2;
-          o.group.add(wing);
+          const petalGroup = new THREE.Group();
+          petalGroup.position.set(Math.cos(a) * 4.0, Math.sin(a) * 3.2, 0.15);
+          petalGroup.rotation.z = a + Math.PI / 2;
+          const wMesh = new THREE.Mesh(bbox(1.6, 0.1, 3.4, 0.04), m.hull);
+          petalGroup.add(wMesh);
+          const sailGrate = new THREE.Mesh(G(new THREE.PlaneGeometry(1.1, 2.2)), bossGrateMat);
+          sailGrate.rotation.x = -Math.PI / 2;
+          sailGrate.position.set(0, 0.07, -0.3);
+          petalGroup.add(sailGrate);
+          o.group.add(petalGroup);
+          o.parts[`petal${i}`] = petalGroup;
         }
         const crown = new THREE.Mesh(G(new THREE.ConeGeometry(0.7, 1.6, 10)), m.accent);
         crown.position.set(0, 2.7, 0.3);
         o.group.add(crown);
       },
-      'boss:3': (o, geos, mats) => {
-        // Eclipse Leviathan — a void serpent: armoured head + two spine segments trailing behind
-        // weak points: all on the head's front (upper left / right, the big crown, the chin between the jaws, lower left)
-        // — the spine segments trail BEHIND the head and are hidden from the player, so nothing sits on them
-        const m = bossBase(o, geos, mats, 3, [
+      'boss:3': (o, _geos, mats) => {
+        // Eclipse Leviathan — snapping jaws + undulating spine + spinning tail ring
+        const m = bossBase(o, _geos, mats, 3, [
           { ox: -2.5, oy: 0.5, oz: 2.0 }, { ox: 2.5, oy: 0.5, oz: 2.0 }, { ox: 0, oy: 1.15, oz: 2.3, scale: 1.35 },
           { ox: 0, oy: -0.75, oz: 2.9 }, { ox: -2.5, oy: -0.8, oz: 1.6 },
         ]);
@@ -439,11 +659,15 @@ export class ObstacleFactory {
         head.castShadow = true;
         mk(o, head, 'head');
         for (const s of [-1, 1]) {
+          const jawGroup = new THREE.Group();
+          jawGroup.position.set(s * 1.4, -0.3, 2.4);
           const jaw = new THREE.Mesh(G(new THREE.ConeGeometry(0.5, 2.6, 8)), m.accent);
-          jaw.position.set(s * 1.4, -0.3, 2.4);
           jaw.rotation.x = Math.PI / 2;
           jaw.rotation.z = s * 0.3;
-          o.group.add(jaw);
+          jawGroup.add(jaw);
+          o.group.add(jawGroup);
+          o.parts[s < 0 ? 'jawL' : 'jawR'] = jawGroup;
+
           const eye = new THREE.Mesh(G(new THREE.SphereGeometry(0.32, 12, 8)), m.accent);
           eye.position.set(s * 1.6, 0.5, 2.2);
           o.group.add(eye);
@@ -458,8 +682,12 @@ export class ObstacleFactory {
         spineB.position.set(0, 0, -7.0);
         o.group.add(spineB);
         o.parts.spineB = spineB;
+        const tailRing = new THREE.Mesh(G(new THREE.TorusGeometry(2.2, 0.08, 6, 40)), m.accent);
+        tailRing.position.set(0, 0, -7.0);
+        o.group.add(tailRing);
+        o.parts.tailRing = tailRing;
         for (let i = 0; i < 3; i++) {
-          const fin = new THREE.Mesh(box(geos, 0.1, 1.2 + i * 0.2, 0.9), m.accent);
+          const fin = new THREE.Mesh(bbox(0.12, 1.2 + i * 0.2, 0.9, 0.03), m.accent);
           fin.position.set(0, 0.8 - i * 0.1, -1.2 - i * 2.2);
           o.group.add(fin);
         }

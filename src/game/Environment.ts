@@ -1,6 +1,13 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { getSector, type SectorDef } from '../data/sectors';
-import { makeHexGridTexture, makeNebulaTexture, makeParticleSprite, makeStarSprite } from './TextureGenerator';
+import {
+  makeContactShadowTexture,
+  makeHexGridTexture,
+  makeNebulaTexture,
+  makeParticleSprite,
+  makeStarSprite,
+} from './TextureGenerator';
 import { clamp } from './constants';
 
 const NEBULA_HUES = [195, 275, 25, 215, 320];
@@ -24,11 +31,51 @@ export type QualityLevel = 'low' | 'medium' | 'high';
 /** hangar platform hex-grid opacity (matte, very dim) */
 const GRID_OPACITY = 0.03;
 
+const HANGAR_REFLECTOR_SHADER = {
+  name: 'HangarReflectorShader',
+  uniforms: {
+    color: { value: null },
+    tDiffuse: { value: null },
+    textureMatrix: { value: null },
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv;
+    varying vec2 vLocalUv;
+    #include <common>
+    #include <logdepthbuf_pars_vertex>
+    void main() {
+      vUv = textureMatrix * vec4(position, 1.0);
+      vLocalUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      #include <logdepthbuf_vertex>
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform vec3 color;
+    uniform sampler2D tDiffuse;
+    varying vec4 vUv;
+    varying vec2 vLocalUv;
+    #include <logdepthbuf_pars_fragment>
+    void main() {
+      #include <logdepthbuf_fragment>
+      vec4 base = texture2DProj(tDiffuse, vUv);
+      float dist = length(vLocalUv - vec2(0.5)) * 2.0;
+      float radialFade = smoothstep(1.0, 0.35, dist);
+      vec3 col = mix(color, base.rgb * 0.85, 0.16 * radialFade);
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `,
+};
+
 export class Environment {
   readonly group = new THREE.Group();
   readonly ambient: THREE.AmbientLight;
   readonly hemi: THREE.HemisphereLight;
   readonly key: THREE.DirectionalLight;
+  readonly rimDir: THREE.DirectionalLight;
   readonly rim: THREE.PointLight;
   readonly platform = new THREE.Group();
 
@@ -49,12 +96,17 @@ export class Environment {
   private blend = 1;
   private platformRings: THREE.Mesh[] = [];
   private hexPlane: THREE.Mesh;
+  private reflector: Reflector;
+  private reflectorEnabled = true;
+  private contactShadow: THREE.Mesh;
+  private pillar: THREE.Mesh;
+  private depthHiddenCache: { obj: THREE.Object3D; vis: boolean }[] | null = null;
   private time = 0;
   private readonly starCount: number;
   private readonly streakCount: number;
   private readonly dustCount: number;
 
-  constructor(scene: THREE.Scene, quality: QualityLevel) {
+  constructor(scene: THREE.Scene, quality: QualityLevel, maxSamples = 2) {
     this.starCount = quality === 'low' ? 700 : quality === 'medium' ? 1200 : 1900;
     this.streakCount = quality === 'low' ? 160 : quality === 'medium' ? 320 : 520;
     this.dustCount = quality === 'low' ? 150 : quality === 'medium' ? 300 : 480;
@@ -74,13 +126,16 @@ export class Environment {
     this.key.shadow.camera.bottom = -8;
     this.key.shadow.bias = -0.0005;
     this.key.shadow.radius = 4;
+    this.rimDir = new THREE.DirectionalLight('#7dd3fc', 0.65);
+    this.rimDir.position.set(-4, 7, -14);
+    this.rimDir.castShadow = false;
     this.rim = new THREE.PointLight('#38bdf8', 0, 22, 1.6);
-    scene.add(this.ambient, this.hemi, this.key, this.rim);
+    scene.add(this.ambient, this.hemi, this.key, this.rimDir, this.rim);
 
     this.fog = new THREE.Fog('#060a13', 60, 230);
     scene.fog = this.fog;
 
-    // ── far stars ───────────────────────────────────────────────────────────
+    // ── far stars (UNTOUCHED GAMEPLAY BACKGROUND) ────────────────────────────
     const starGeo = new THREE.BufferGeometry();
     this.starPos = new Float32Array(this.starCount * 3);
     this.starDepth = new Float32Array(this.starCount);
@@ -148,14 +203,41 @@ export class Environment {
       this.group.add(mesh);
     }
 
-    // ── hangar platform ──────────────────────────────────────────────────────
+    // ── hangar platform (showcase only) ─────────────────────────────────────
     const disc = new THREE.Mesh(
       new THREE.CylinderGeometry(3.4, 3.9, 0.32, 56),
-      new THREE.MeshStandardMaterial({ color: '#0D141F', metalness: 0.35, roughness: 0.6, emissive: '#73B3CE', emissiveIntensity: 0.02 }),
+      new THREE.MeshStandardMaterial({ color: '#0D141F', metalness: 0.4, roughness: 0.55, emissive: '#73B3CE', emissiveIntensity: 0.02 }),
     );
     disc.receiveShadow = true;
     disc.position.y = -0.16;
     this.platform.add(disc);
+
+    // Subtle matte planar floor reflection (guarded against DepthPass / low quality / hidden platform)
+    this.reflector = new Reflector(new THREE.CircleGeometry(3.36, 56), {
+      clipBias: 0.003,
+      textureWidth: 512,
+      textureHeight: 512,
+      color: 0x0d141f,
+      multisample: Math.min(2, maxSamples),
+      shader: HANGAR_REFLECTOR_SHADER,
+    });
+    const origBeforeRender = this.reflector.onBeforeRender;
+    this.reflector.onBeforeRender = (renderer, s, camera, geometry, material, group) => {
+      if (!this.reflectorEnabled || !this.platform.visible || !!s.overrideMaterial) return;
+      origBeforeRender.call(this.reflector, renderer, s, camera, geometry, material, group);
+    };
+    this.reflector.rotation.x = -Math.PI / 2;
+    this.reflector.position.y = 0.002;
+    this.platform.add(this.reflector);
+
+    // Baked contact shadow directly under hovering ship
+    this.contactShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.4, 4.4),
+      new THREE.MeshBasicMaterial({ map: makeContactShadowTexture(), transparent: true, opacity: 0.5, depthWrite: false }),
+    );
+    this.contactShadow.rotation.x = -Math.PI / 2;
+    this.contactShadow.position.y = 0.004;
+    this.platform.add(this.contactShadow);
 
     // "Tactical Aerospace Telemetry" (DESIGN.md): the calibration grid is barely there — it must not
     // outshine the ship or bury the starfield. Environment.update() animates the opacity around GRID_OPACITY.
@@ -176,12 +258,12 @@ export class Environment {
       this.platformRings.push(ring);
       this.platform.add(ring);
     }
-    const pillar = new THREE.Mesh(
+    this.pillar = new THREE.Mesh(
       new THREE.CylinderGeometry(2.6, 3.4, 7, 40, 1, true),
       new THREE.MeshBasicMaterial({ color: '#73B3CE', transparent: true, opacity: 0.02, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
     );
-    pillar.position.y = 3.3;
-    this.platform.add(pillar);
+    this.pillar.position.y = 3.3;
+    this.platform.add(this.pillar);
     this.platform.visible = false;
     this.group.add(this.platform);
 
@@ -234,6 +316,39 @@ export class Environment {
 
   showPlatform(on: boolean): void {
     this.platform.visible = on;
+  }
+
+  setReflectorEnabled(on: boolean): void {
+    this.reflectorEnabled = on;
+    this.reflector.visible = on;
+  }
+
+  setContactShadow(shipY: number, visible: boolean): void {
+    this.contactShadow.visible = visible;
+    if (!visible) return;
+    const lift = Math.max(0, shipY - 0.4);
+    const scale = 1 + lift * 0.25;
+    this.contactShadow.scale.set(scale, scale, 1);
+    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = clamp(0.52 - lift * 0.14, 0.25, 0.56);
+  }
+
+  setBokehDepthHidden(hide: boolean): void {
+    if (hide) {
+      if (this.depthHiddenCache) return;
+      const targets: THREE.Object3D[] = [
+        this.stars, this.streaks, this.dust,
+        this.hexPlane, this.pillar, this.contactShadow,
+        ...this.nebulae.map((n) => n.mesh),
+      ];
+      this.depthHiddenCache = targets.map((obj) => {
+        const vis = obj.visible;
+        obj.visible = false;
+        return { obj, vis };
+      });
+    } else if (this.depthHiddenCache) {
+      for (const entry of this.depthHiddenCache) entry.obj.visible = entry.vis;
+      this.depthHiddenCache = null;
+    }
   }
 
   update(dt: number, worldSpeed: number, warp: number): void {
@@ -318,10 +433,12 @@ export class Environment {
     this.dust.geometry.dispose();
     (this.dust.material as THREE.Material).dispose();
     for (const n of this.nebulae) { n.mesh.geometry.dispose(); n.mat.dispose(); }
+    this.reflector.dispose();
     this.platform.traverse((o) => {
-      if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); }
+      if (o instanceof THREE.Mesh && o !== this.reflector) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); }
     });
     this.key.dispose();
+    this.rimDir.dispose();
   }
 }
 

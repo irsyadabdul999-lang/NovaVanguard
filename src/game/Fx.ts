@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { makeHexGridTexture, makeParticleSprite } from './TextureGenerator';
+import { makeHexGridTexture, makeParticleSprite, makeRingGradientTexture } from './TextureGenerator';
 
 interface Ring { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; life: number; max: number; r0: number; r1: number }
 interface Bolt { line: THREE.LineSegments; mat: THREE.LineBasicMaterial; life: number; segs: number }
@@ -35,9 +35,10 @@ export class Fx {
   private warnCount = 0;
 
   constructor() {
-    const ringGeo = new THREE.RingGeometry(0.85, 1, 56);
+    const ringGeo = new THREE.RingGeometry(0.62, 1, 56);
+    const ringTex = makeRingGradientTexture();
     for (let i = 0; i < 20; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+      const mat = new THREE.MeshBasicMaterial({ map: ringTex, color: '#ffffff', transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
       const mesh = new THREE.Mesh(ringGeo, mat);
       mesh.visible = false;
       this.group.add(mesh);

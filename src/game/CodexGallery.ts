@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { BuffId, ObstacleKind, ShipColorsTuple, ShipId } from '../types';
 import { SHIPS } from '../data/ships';
@@ -11,7 +12,7 @@ import { HOLO, HOLO_WIRE } from './ShipFactory';
 import type { Obstacle, ObstacleFactory } from './ObstacleFactory';
 import type { PickupSystem } from './PickupSystem';
 import { clamp, damp } from './constants';
-import { makeHexGridTexture } from './TextureGenerator';
+import { makeContactShadowTexture, makeGlowSprite, makeHexGridTexture } from './TextureGenerator';
 
 /**
  * Codex gallery — the catalogue's pictures and its 3D viewer.
@@ -76,14 +77,14 @@ const FOV = 34;
 const THUMB_POSE = 2.0;
 /** backdrop colour behind hologram pictures (additive materials need something to add onto) */
 const THUMB_BG = new THREE.Color('#0a1322');
-/** ship pictures sit on a lighter stage so a dark paint job still reads as a silhouette (Armada list, 40 px) */
-const SHIP_BG = new THREE.Color('#1c2842');
+/** ship pictures sit on a deep hangar studio backdrop so metallic panels, shadows, and afterburners read cleanly */
+const SHIP_BG = new THREE.Color('#0f1a2e');
 
 type View = { az: number; el: number };
 const VIEW_DEFAULT: View = { az: 0.55, el: 0.32 };
 const VIEW_BOSS: View = { az: 0.45, el: 0.55 };
 const VIEW_BUFF: View = { az: 0.5, el: 0.35 };
-const VIEW_SHIP: View = { az: 1.05, el: 0.24 }; // ships are long: a more side-on 3/4 shows the silhouette
+const VIEW_SHIP: View = { az: 2.32, el: 0.30 }; // forward-right 3/4 Hangar hero view showing cockpit, wings & rear jets
 const VIEW_BY_KIND: Record<string, View> = {
   comet: { az: 1.15, el: 0.2 }, // side-on so the tail shows
   satellite: { az: 0.9, el: 0.3 },
@@ -108,24 +109,37 @@ function frameCamera(camera: THREE.PerspectiveCamera, center: THREE.Vector3, rad
 }
 
 /** Lights + environment reflection, mirroring the Hangar (Environment.ts) so metals read the same. */
-function createRig(renderer: THREE.WebGLRenderer): { scene: THREE.Scene; pmrem: THREE.PMREMGenerator; envTex: THREE.Texture; under: THREE.PointLight } {
+function createRig(renderer: THREE.WebGLRenderer): { scene: THREE.Scene; pmrem: THREE.PMREMGenerator; envTex: THREE.Texture; under: THREE.PointLight; rimDir: THREE.DirectionalLight } {
   const scene = new THREE.Scene();
   const ambient = new THREE.AmbientLight('#1b2a44', 0.5);
   const hemi = new THREE.HemisphereLight('#4f7fb8', '#0b1020', 0.55);
   const key = new THREE.DirectionalLight('#bcd8ff', 1.0);
   key.position.set(6, 10, 8);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.camera.near = 1;
+  key.shadow.camera.far = 36;
+  key.shadow.camera.left = -6;
+  key.shadow.camera.right = 6;
+  key.shadow.camera.top = 6;
+  key.shadow.camera.bottom = -6;
+  key.shadow.bias = -0.0005;
+  key.shadow.radius = 4;
+  const rimDir = new THREE.DirectionalLight('#7dd3fc', 0.95);
+  rimDir.position.set(-4, 7, -9);
   const rim = new THREE.PointLight('#38bdf8', 4, 22, 1.6);
   rim.position.set(0, 1.5, 2.5);
   // off by default: switched on for ship pictures only (a soft under-light like the Hangar platform)
   const under = new THREE.PointLight('#7dd3fc', 0, 16, 1.6);
   under.position.set(0, -1.5, 5);
-  scene.add(ambient, hemi, key, rim, under);
+  scene.add(ambient, hemi, key, rimDir, rim, under);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const room = new RoomEnvironment();
   const envTex = pmrem.fromScene(room, 0.04).texture;
   room.dispose();
   scene.environment = envTex;
-  return { scene, pmrem, envTex, under };
+  scene.environmentIntensity = 0.95;
+  return { scene, pmrem, envTex, under, rimDir };
 }
 
 // ── one model, prepared for display ────────────────────────────────────────
@@ -153,6 +167,7 @@ export class CodexPreview {
   private readonly ownedGeos: THREE.BufferGeometry[] = [];
   private readonly ownedMats: THREE.Material[] = [];
   private age = 0;
+  private shipThrust = 0.4;
   private holoOn = false;
   get holo(): boolean { return this.holoOn; }
 
@@ -268,14 +283,14 @@ export class CodexPreview {
   }
 
   /** Jump to time `t` of the idle animation (used for pictures). */
-  pose(t: number): void { this.age = t; this.update(0); }
+  pose(t: number, thrust = 0.4): void { this.age = t; this.shipThrust = thrust; this.update(0); }
 
   /** Idle animation, mirroring Combat.updateObstacles / Boss.updateBoss / PickupSystem.update. */
   update(dt: number): void {
     this.age += dt;
     const t = this.age;
     const s = this.subject;
-    if (this.ship) { this.ship.update(t, dt, 0.4); return; } // thruster flicker, as in the Hangar
+    if (this.ship) { this.ship.update(t, dt, this.shipThrust); return; } // thruster flicker, as in the Hangar
     if (s.type === 'buff') {
       if (this.holder) this.holder.rotation.y += dt * 2.2;
       if (this.ring) { this.ring.rotation.x = t * 1.8; this.ring.rotation.y = t * 1.2; }
@@ -287,13 +302,27 @@ export class CodexPreview {
     const g = o.group, p = o.parts;
     const live = !this.holoOn; // holograms animate their shape only — never a shared material
     if (s.type === 'boss') {
-      // Boss.updateBoss idle: heavy sway + the variant's part animation
+      // Boss.updateBoss idle: heavy sway + the variant's articulated mechanical animation
       g.rotation.z = -Math.cos(t * 0.45) * 0.12;
+      const radar = p.radar; if (radar) radar.rotation.y += dt * 1.4;
+      const shieldL = p.shieldL; if (shieldL) shieldL.rotation.z = Math.sin(t * 1.8) * 0.16;
+      const shieldR = p.shieldR; if (shieldR) shieldR.rotation.z = -Math.sin(t * 1.8) * 0.16;
       const halo = p.halo; if (halo) halo.rotation.z += dt * 0.8;
+      const innerRing = p.innerRing; if (innerRing) innerRing.rotation.z -= dt * 1.05;
       const c0 = p.corona0; if (c0) c0.rotation.z += dt * 0.5;
       const c1 = p.corona1; if (c1) c1.rotation.z -= dt * 0.35;
+      for (let i = 0; i < 4; i++) {
+        const petal = p[`petal${i}`];
+        if (petal) petal.rotation.x = Math.sin(t * 1.6 + i * 0.8) * 0.14;
+      }
+      const jawL = p.jawL; if (jawL) jawL.rotation.y = -Math.abs(Math.sin(t * 2.2)) * 0.18;
+      const jawR = p.jawR; if (jawR) jawR.rotation.y = Math.abs(Math.sin(t * 2.2)) * 0.18;
       const sA = p.spineA; if (sA) sA.position.x = Math.sin(t * 1.4) * 0.5;
       const sB = p.spineB; if (sB) sB.position.x = Math.sin(t * 1.4 + 0.8) * 1.0;
+      const tailRing = p.tailRing; if (tailRing) {
+        tailRing.position.x = sB ? sB.position.x : 0;
+        tailRing.rotation.z += dt * 1.2;
+      }
       return;
     }
     if (s.type !== 'hazard') return;
@@ -360,7 +389,7 @@ export class CodexPreview {
 // ── thumbnails (background photographer) ───────────────────────────────────
 
 type ThumbEntry = { key: string; holo: boolean };
-const THUMB_PX = 192;
+const THUMB_PX = 256;
 /** ms between two renders: one small frame at a time so the Hangar never stutters */
 const THUMB_INTERVAL = 90;
 
@@ -373,6 +402,8 @@ export class CodexThumbs {
   private failed = false;
   private renderer: THREE.WebGLRenderer | null = null;
   private rig: ReturnType<typeof createRig> | null = null;
+  private halo: THREE.Sprite | null = null;
+  private haloMat: THREE.SpriteMaterial | null = null;
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 200);
   private previews = new Map<string, CodexPreview>();
   private listeners = new Set<() => void>();
@@ -439,9 +470,23 @@ export class CodexThumbs {
       renderer.setSize(THUMB_PX, THUMB_PX, false);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 0.95;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer = renderer;
       this.rig = createRig(renderer);
+      this.haloMat = new THREE.SpriteMaterial({
+        map: makeGlowSprite(),
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.32,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      this.halo = new THREE.Sprite(this.haloMat);
+      this.halo.visible = false;
+      this.rig.scene.add(this.halo);
     }
     let preview = this.previews.get(key);
     if (!preview) {
@@ -455,27 +500,40 @@ export class CodexThumbs {
       preview = CodexPreview.build(key, this.sources);
       this.previews.set(key, preview);
     }
+    const isShip = preview.subject.type === 'ship';
     preview.setHolo(holo);
-    preview.pose(holo ? 0 : THUMB_POSE);
+    preview.pose(holo ? 0 : THUMB_POSE, isShip && !holo ? 0.85 : 0.4);
     preview.root.updateMatrixWorld(true);
     this.rig.scene.add(preview.root);
-    const isShip = preview.subject.type === 'ship';
-    // ships are long and thin: their bounding sphere is mostly empty, so the frame closes in a little
-    frameCamera(this.camera, preview.center, preview.radius * (isShip ? 0.84 : 1), viewOf(key, preview.subject), 1.06);
+    // ships get a tighter hero 3/4 frame so upgraded hull panels, wings & afterburners fill the card
+    frameCamera(this.camera, preview.center, preview.radius * (isShip ? 0.78 : 1), viewOf(key, preview.subject), isShip ? 0.98 : 1.06);
+    if (this.halo && this.haloMat) {
+      const subj = preview.subject;
+      if (subj.type === 'ship' && !holo) {
+        const glowHex = subj.colors?.[2] ?? SHIPS.find((s) => s.id === subj.id)?.defaultColors[2] ?? '#38bdf8';
+        this.haloMat.color.set(glowHex);
+        this.halo.position.copy(preview.center).sub(this.camera.position).normalize().multiplyScalar(preview.radius * 0.9).add(preview.center);
+        this.halo.scale.setScalar(preview.radius * 2.5);
+        this.halo.visible = true;
+      } else {
+        this.halo.visible = false;
+      }
+    }
     this.renderer.setClearColor(isShip ? SHIP_BG : THUMB_BG, holo || isShip ? 1 : 0); // real hazards keep a transparent backdrop
-    this.rig.under.intensity = isShip ? 3.2 : 0;
+    this.rig.under.intensity = isShip ? 1.35 : 0;
     // the Hangar's hologram materials are shared singletons: a ship's many thin wireframes merge into a white
     // blob at picture size, so for this one synchronous render the picture keeps only the translucent fill; the
     // Hangar's values are restored right after
     const holoOpacity = HOLO.opacity, wireOpacity = HOLO_WIRE.opacity;
     if (isShip && holo) { HOLO.opacity = 0.34; HOLO_WIRE.opacity = 0; } // the ghost fill alone: the dense wireframe only reads as a white blob at this size
     const exposure = this.renderer.toneMappingExposure;
-    if (isShip && !holo) this.renderer.toneMappingExposure = 1.6; // dark paint jobs still read as a silhouette at 40 px
+    if (isShip && !holo) this.renderer.toneMappingExposure = 1.18; // crisp PBR contrast without blowing out metallic panel seams
     this.renderer.render(this.rig.scene, this.camera);
     this.renderer.toneMappingExposure = exposure;
     HOLO.opacity = holoOpacity; HOLO_WIRE.opacity = wireOpacity;
     this.rig.under.intensity = 0;
-    const url = this.renderer.domElement.toDataURL('image/webp', 0.9);
+    if (this.halo) this.halo.visible = false;
+    const url = this.renderer.domElement.toDataURL('image/webp', 0.92);
     this.rig.scene.remove(preview.root);
     preview.setHolo(false);
     this.cache.set(id, url);
@@ -483,10 +541,19 @@ export class CodexThumbs {
 
   /** Render done for now: free the GL context (a fresh one is created when more thumbnails are requested). */
   private teardown(): void {
+    if (this.halo) {
+      this.halo.parent?.remove(this.halo);
+      this.halo = null;
+    }
+    if (this.haloMat) {
+      this.haloMat.dispose();
+      this.haloMat = null;
+    }
     if (this.rig) {
       this.rig.scene.environment = null;
       this.rig.envTex.dispose();
       this.rig.pmrem.dispose();
+      this.rig.rimDir.dispose();
       this.rig = null;
     }
     if (this.renderer) {
@@ -508,6 +575,45 @@ const viewerPreviews = new Map<string, CodexPreview>();
 const DRAG_YAW = 0.012, DRAG_PITCH = 0.008; // same drag sensitivity as the Hangar
 const TURN_YAW = 0.5; // initial 3/4 angle
 
+const CODEX_REFLECTOR_SHADER = {
+  name: 'CodexReflectorShader',
+  uniforms: {
+    color: { value: null },
+    tDiffuse: { value: null },
+    textureMatrix: { value: null },
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv;
+    varying vec2 vLocalUv;
+    #include <common>
+    #include <logdepthbuf_pars_vertex>
+    void main() {
+      vUv = textureMatrix * vec4(position, 1.0);
+      vLocalUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      #include <logdepthbuf_vertex>
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform vec3 color;
+    uniform sampler2D tDiffuse;
+    varying vec4 vUv;
+    varying vec2 vLocalUv;
+    #include <logdepthbuf_pars_fragment>
+    void main() {
+      #include <logdepthbuf_fragment>
+      vec4 base = texture2DProj(tDiffuse, vUv);
+      float dist = length(vLocalUv - vec2(0.5)) * 2.0;
+      float radialFade = smoothstep(1.0, 0.35, dist);
+      vec3 col = mix(color, base.rgb * 0.85, 0.16 * radialFade);
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `,
+};
+
 /** Drag = rotate the model, scroll / pinch = zoom, idle = slow turn — the Hangar's controls. */
 export class CodexViewer {
   private renderer: THREE.WebGLRenderer;
@@ -517,6 +623,8 @@ export class CodexViewer {
   private platform = new THREE.Group();
   private platformRings: THREE.Mesh[] = [];
   private hexPlane!: THREE.Mesh;
+  private reflector: Reflector | null = null;
+  private contactShadow!: THREE.Mesh;
   private current: CodexPreview | null = null;
   private target = new THREE.Vector3();
   private baseDist = 8;
@@ -543,6 +651,8 @@ export class CodexViewer {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.95;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     const el = renderer.domElement;
     el.style.touchAction = 'none';
@@ -566,13 +676,41 @@ export class CodexViewer {
   private buildPlatform(): void {
     const G = (g: THREE.BufferGeometry): THREE.BufferGeometry => { this.ownedGeos.push(g); return g; };
     const M = <T extends THREE.Material>(m: T): T => { this.ownedMats.push(m); return m; };
-    // a smaller sibling of the Hangar platform (Environment.ts): disc, very dim hex grid, three matte rings
+    // a smaller sibling of the Hangar platform (Environment.ts): disc, planar reflector, contact shadow, hex grid, three matte rings
     const disc = new THREE.Mesh(
       G(new THREE.CylinderGeometry(3.4, 3.9, 0.32, 56)),
-      M(new THREE.MeshStandardMaterial({ color: '#0D141F', metalness: 0.35, roughness: 0.6, emissive: '#73B3CE', emissiveIntensity: 0.02 })),
+      M(new THREE.MeshStandardMaterial({ color: '#0D141F', metalness: 0.4, roughness: 0.55, emissive: '#73B3CE', emissiveIntensity: 0.02 })),
     );
+    disc.receiveShadow = true;
     disc.position.y = -0.16;
     this.platform.add(disc);
+
+    const reflector = new Reflector(new THREE.CircleGeometry(3.36, 48), {
+      clipBias: 0.003,
+      textureWidth: 512,
+      textureHeight: 512,
+      color: 0x0d141f,
+      multisample: Math.min(2, this.renderer.capabilities.maxSamples || 0),
+      shader: CODEX_REFLECTOR_SHADER,
+    });
+    const origBeforeRender = reflector.onBeforeRender;
+    reflector.onBeforeRender = (renderer, s, camera, geometry, material, group) => {
+      if (!this.platform.visible || !!s.overrideMaterial) return;
+      origBeforeRender.call(reflector, renderer, s, camera, geometry, material, group);
+    };
+    reflector.rotation.x = -Math.PI / 2;
+    reflector.position.y = 0.002;
+    this.reflector = reflector;
+    this.platform.add(reflector);
+
+    this.contactShadow = new THREE.Mesh(
+      G(new THREE.PlaneGeometry(4.4, 4.4)),
+      M(new THREE.MeshBasicMaterial({ map: makeContactShadowTexture(), transparent: true, opacity: 0.5, depthWrite: false })),
+    );
+    this.contactShadow.rotation.x = -Math.PI / 2;
+    this.contactShadow.position.y = 0.004;
+    this.platform.add(this.contactShadow);
+
     this.hexPlane = new THREE.Mesh(
       G(new THREE.PlaneGeometry(6.8, 6.8)),
       M(new THREE.MeshBasicMaterial({ map: makeHexGridTexture('#73B3CE'), transparent: true, opacity: 0.03, depthWrite: false, blending: THREE.AdditiveBlending })),
@@ -668,6 +806,7 @@ export class CodexViewer {
     if (this.current && this.current !== p) this.turntable.remove(this.current.root);
     this.current = p;
     p.setHolo(holo);
+    this.contactShadow.visible = !holo;
     p.pose(0);
     p.root.position.set(-p.center.x, -p.center.y, -p.center.z); // the model turns about its own centre
     this.turntable.add(p.root);
@@ -722,8 +861,11 @@ export class CodexViewer {
     this.rig.scene.environment = null;
     this.rig.envTex.dispose();
     this.rig.pmrem.dispose();
+    this.rig.rimDir.dispose();
+    this.reflector?.dispose();
+    this.reflector = null;
     this.ownedGeos.forEach((g) => g.dispose());
-    this.ownedMats.forEach((m) => m.dispose()); // shared cached textures (hex grid) stay alive
+    this.ownedMats.forEach((m) => m.dispose()); // shared cached textures (hex grid, contact shadow) stay alive
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();

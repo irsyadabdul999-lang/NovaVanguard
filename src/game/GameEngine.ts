@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
@@ -178,6 +179,7 @@ export class GameEngine {
   camera = new THREE.PerspectiveCamera(62, 1, 0.1, 420);
   composer: EffectComposer | null = null;
   bloom: UnrealBloomPass | null = null;
+  bokeh: BokehPass | null = null;
   env!: Environment;
   particles!: ParticleSystem;
   readonly fx = new Fx();
@@ -316,7 +318,7 @@ export class GameEngine {
     this.scene.environment = this.envTex;
     this.scene.add(this.fx.group, this.shipGroup, this.projectiles.playerMesh, this.projectiles.enemyMesh);
 
-    this.env = new Environment(this.scene, this.settings.quality);
+    this.env = new Environment(this.scene, this.settings.quality, Math.min(2, renderer.capabilities.maxSamples || 0));
     this.scene.fog = this.env.fog;
     this.particles = new ParticleSystem(this.settings.quality === 'low' ? 900 : 1600);
     this.scene.add(this.particles.points);
@@ -330,8 +332,22 @@ export class GameEngine {
     composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.38, 0.3, 1.25); // only genuinely hot pixels bloom
     composer.addPass(this.bloom);
+    const bokeh = new BokehPass(this.scene, this.camera, { focus: 8, aperture: 0.00022, maxblur: 0.0038 });
+    const origBokehRender = bokeh.render.bind(bokeh);
+    bokeh.render = (r, wb, rb, dt, mask) => {
+      this.env.setBokehDepthHidden(true);
+      try {
+        origBokehRender(r, wb, rb, dt, mask);
+      } finally {
+        this.env.setBokehDepthHidden(false);
+      }
+    };
+    bokeh.enabled = false;
+    this.bokeh = bokeh;
+    composer.addPass(bokeh);
     composer.addPass(new OutputPass());
     this.composer = composer;
+    this.syncRenderMode();
 
     this.input.attach(renderer.domElement);
     this.bindHangarPointer();
@@ -374,6 +390,7 @@ export class GameEngine {
     this.composer?.setPixelRatio(dpr);
     this.composer?.setSize(w, h);
     this.bloom?.setSize(w / 2, h / 2);
+    this.bokeh?.setSize(w, h);
     this.particles?.setViewport(h * dpr, this.camera.fov);
   }
 
@@ -383,12 +400,26 @@ export class GameEngine {
     return q === 'low' ? 1 : q === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 2);
   }
 
+  /** Showcase (Hangar / Launching) vs Gameplay rendering budget: heavy features never run during gameplay. */
+  private syncRenderMode(): void {
+    if (!this.renderer || !this.env) return;
+    const inShowcase = this.mode === 'hangar' || this.mode === 'launching';
+    const q = this.settings.quality;
+    const highShadows = inShowcase && q !== 'low';
+    this.renderer.shadowMap.enabled = highShadows;
+    this.env.key.castShadow = highShadows;
+    this.env.setReflectorEnabled(highShadows);
+    this.scene.environmentIntensity = inShowcase ? 0.95 : 0.55;
+    this.env.rimDir.intensity = inShowcase ? 0.85 : 0.65;
+    if (this.bokeh) this.bokeh.enabled = this.mode === 'hangar' && q === 'high';
+  }
+
   applySettings(s: GameSettings): void {
     this.settings = { ...s };
     this.audio.setMuted(s.muted);
     this.audio.setVolume(s.volume);
     if (!s.tacticalScan) { this.introCooldown = 0; this.pendingScans.length = 0; } // no call-outs → no intro gating either
-    this.renderer.shadowMap.enabled = s.quality !== 'low';
+    this.syncRenderMode();
     // Intensitas Efek: bloom strength/threshold, additive FX opacity and particle density — all live
     const fxScale = s.effects === 'normal' ? 1 : s.effects === 'soft' ? 0.6 : 0.35;
     if (this.bloom) {
@@ -415,6 +446,8 @@ export class GameEngine {
     this.env?.dispose();
     this.particles?.dispose();
     this.fx.dispose();
+    this.bokeh?.dispose(); this.bokeh = null;
+    this.composer?.dispose(); this.composer = null;
     this.renderer?.dispose();
     this.renderer?.domElement.remove();
     this.audio.stopAmbient();
@@ -472,12 +505,17 @@ export class GameEngine {
   private setMode(m: EngineMode): void {
     this.mode = m;
     this.input.capture = m === 'playing' || m === 'launching' || m === 'dying';
+    this.syncRenderMode();
     this.callbacks?.onMode(m);
   }
 
   private render(): void {
     if (this.settings.quality === 'low' || !this.composer) { this.renderer.render(this.scene, this.camera); return; }
     if (this.bloom) this.bloom.strength = (this.settings.effects === 'normal' ? 0.38 : this.settings.effects === 'soft' ? 0.22 : 0.12) + this.r.warp * 0.08;
+    if (this.bokeh?.enabled) {
+      const uniforms = this.bokeh.uniforms as Record<string, THREE.IUniform>;
+      if (uniforms.focus) uniforms.focus.value = this.camera.position.distanceTo(this.shipGroup.position);
+    }
     this.composer.render();
   }
 
@@ -636,8 +674,9 @@ export class GameEngine {
     this.shipGroup.rotation.z = Math.sin(t * 0.9) * 0.04;
     this.shipGroup.rotation.x = Math.sin(t * 0.7) * 0.05;
     this.shipGroup.rotation.y = h.yaw;
+    this.env.setContactShadow(this.shipGroup.position.y, !h.locked);
     if (this.ship) {
-      this.ship.update(t, dt, 0.3);
+      this.ship.update(t, dt, 0.3, 0, 0);
       if (!h.locked && Math.random() < 0.5) {
         for (const p of this.ship.exhaust) {
           this.tmpV.copy(p).applyEuler(this.shipGroup.rotation).add(this.shipGroup.position);
@@ -682,13 +721,14 @@ export class GameEngine {
     const t = r.launchT;
     const e = t * t * (3 - 2 * t);
     this.env.showPlatform(t < 0.45);
+    this.env.setContactShadow(this.shipGroup.position.y, t < 0.45);
     this.env.update(dt, lerp(6, 24, e), e);
     this.shipGroup.position.set(0, lerp(0.4 + Math.sin(this.elapsed * 1.2) * 0.12, 0, e), lerp(0, 4, e * e));
     this.shipGroup.rotation.z = lerp(Math.sin(this.elapsed * 0.9) * 0.04, 0, e);
     this.shipGroup.rotation.x = lerp(Math.sin(this.elapsed * 0.7) * 0.05, -0.12 * (1 - e), e);
     this.shipGroup.rotation.y = lerp(this.launchYaw, this.launchYaw > Math.PI ? Math.PI * 2 : 0, e);
     if (this.ship) {
-      this.ship.update(this.elapsed, dt, 0.3 + e * 1.2);
+      this.ship.update(this.elapsed, dt, 0.3 + e * 1.2, 0, 0);
       const thrust = e * e;
       for (const p of this.ship.exhaust) {
         this.tmpV.copy(p).applyEuler(this.shipGroup.rotation).add(this.shipGroup.position);
@@ -910,7 +950,7 @@ export class GameEngine {
     this.shipGroup.rotation.y = 0; // nose toward -Z (away from the chase camera)
     const thrust = clamp(Math.hypot(this.sv.x, this.sv.y) / maxV, 0, 1) * 0.6 + 0.4 + r.warp * 0.5;
     r.thrust = thrust;
-    this.ship?.update(this.elapsed, s, thrust);
+    this.ship?.update(this.elapsed, s, thrust, clamp(this.sv.x / maxV, -1, 1), clamp(this.sv.y / maxV, -1, 1));
     if (this.ship && Math.random() < 0.7) {
       for (const p of this.ship.exhaust) {
         this.tmpV.copy(p).applyEuler(this.shipGroup.rotation).add(this.shipGroup.position);
@@ -1033,6 +1073,7 @@ export class GameEngine {
     }
     this.audio.playShoot(r.shipId);
     this.fireFeedback();
+    this.ship?.triggerRecoil?.(w.type === 'omegaCannon' ? 1.4 : 1.0);
     this.muzzleWorld(0, this.tmpV);
     this.particles.emit({ x: this.tmpV.x, y: this.tmpV.y, z: this.tmpV.z, count: 3, color: glow, color2: '#ffffff', speed: [3, 7], dir: { x: 0, y: 0, z: -1 }, spread: 0.4, size: [0.15, 0.3], life: [0.08, 0.2], drift: 0 });
   }
@@ -1048,7 +1089,7 @@ export class GameEngine {
     this.fx.beamGlow(px, py, -1.6, px, py, -160, heat ? '#fde68a' : r.colors[2], (0.28 + wide) * flick * (heat ? 1.3 : 1), 0.85);
     if (Math.random() < 0.6) this.particles.emit({ x: px, y: py, z: -2, count: 1, color: r.colors[2], color2: '#ffffff', speed: [2, 5], dir: { x: 0, y: 0, z: -1 }, spread: 0.5, size: [0.1, 0.25], life: [0.1, 0.3], drift: 0 });
     this.beamSoundTimer -= s;
-    if (this.beamSoundTimer <= 0) { this.audio.playShoot(r.shipId); this.beamSoundTimer = 0.18; this.fireFeedback(); }
+    if (this.beamSoundTimer <= 0) { this.audio.playShoot(r.shipId); this.beamSoundTimer = 0.18; this.fireFeedback(); this.ship?.triggerRecoil?.(0.45); }
     const dmg = this.shipDef.weapon.damage * this.damageMult() * (r.overdrive > 0 ? 1.6 : 1) * (heat ? 1.5 : 1) * s;
     for (const o of this.obstacles.activeList) {
       if (o.radius <= 0 && o.kind !== 'gate') continue;
@@ -1092,6 +1133,7 @@ export class GameEngine {
     }
     this.audio.playShoot(r.shipId);
     this.fireFeedback();
+    this.ship?.triggerRecoil?.(0.9);
     this.shake(0.08);
   }
 

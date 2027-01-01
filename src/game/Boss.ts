@@ -468,12 +468,27 @@ export function updateBoss(e: GameEngine, o: Obstacle, ts: number): void {
       break;
     }
   }
-  // variant idle animation
-  const halo = o.parts.halo; if (halo) halo.rotation.z += ts * (o.enraged ? 1.6 : 0.8);
+  // variant idle mechanical articulation
+  const enragedScale = o.enraged ? 1.6 : 0.8;
+  const radar = o.parts.radar; if (radar) radar.rotation.y += ts * (o.enraged ? 2.8 : 1.4);
+  const shieldL = o.parts.shieldL; if (shieldL) shieldL.rotation.z = Math.sin(o.age * 1.8) * 0.16;
+  const shieldR = o.parts.shieldR; if (shieldR) shieldR.rotation.z = -Math.sin(o.age * 1.8) * 0.16;
+  const halo = o.parts.halo; if (halo) halo.rotation.z += ts * enragedScale;
+  const innerRing = o.parts.innerRing; if (innerRing) innerRing.rotation.z -= ts * enragedScale * 1.3;
   const corona0 = o.parts.corona0; if (corona0) corona0.rotation.z += ts * 0.5;
   const corona1 = o.parts.corona1; if (corona1) corona1.rotation.z -= ts * 0.35;
+  for (let i = 0; i < 4; i++) {
+    const petal = o.parts[`petal${i}`];
+    if (petal) petal.rotation.x = Math.sin(o.age * 1.6 + i * 0.8) * 0.14;
+  }
+  const jawL = o.parts.jawL; if (jawL) jawL.rotation.y = -Math.abs(Math.sin(o.age * 2.2)) * 0.18;
+  const jawR = o.parts.jawR; if (jawR) jawR.rotation.y = Math.abs(Math.sin(o.age * 2.2)) * 0.18;
   const spineA = o.parts.spineA; if (spineA) spineA.position.x = Math.sin(o.age * 1.4) * 0.5;
   const spineB = o.parts.spineB; if (spineB) spineB.position.x = Math.sin(o.age * 1.4 + 0.8) * 1.0;
+  const tailRing = o.parts.tailRing; if (tailRing) {
+    tailRing.position.x = spineB ? spineB.position.x : 0;
+    tailRing.rotation.z += ts * 1.2;
+  }
   o.group.position.set(o.x, o.y, o.z);
 }
 

@@ -22,8 +22,9 @@ export type AccountType = 'google' | 'guest';
  * - 'active': Run currently in progress
  * - 'finalized': Run completed with server validation
  * - 'flagged': Run failed anti-cheat validation
+ * - 'abandoned': Stale active run superseded by a newer startRun call
  */
-export type RunStatus = 'active' | 'finalized' | 'flagged';
+export type RunStatus = 'active' | 'finalized' | 'flagged' | 'abandoned';
 
 /**
  * Run finalization reason

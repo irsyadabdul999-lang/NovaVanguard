@@ -23,6 +23,7 @@ import {
   BUFF_MAX_DURATIONS,
   isSectorWaveConsistent,
   calculateExpectedCoins,
+  REVIVE_COST,
   VALIDATION_MARGIN,
   PAUSE_TOLERANCE_SECONDS,
 } from './balance';
@@ -395,25 +396,27 @@ function validateCoinBreakdown(submission: RunSubmission): ValidationResult {
   // Get crystal kills if available
   const crystalKills = breakdown?.crystalKills ?? 0;
 
-  // Calculate expected coin range
-  const [minExpected, maxExpected] = calculateExpectedCoins(kills, bossKills, crystalKills);
-  
-  // Apply safety margin
-  const minWithMargin = minExpected * (1 / VALIDATION_MARGIN);
+  // Calculate expected coin range (upper bound catches inflated coins; do not punish
+  // legitimate players who miss dropped coins or fight early MK-I bosses below the average)
+  const [, maxExpected] = calculateExpectedCoins(kills, bossKills, crystalKills);
+
+  // Apply safety margin on upper bound
   const maxWithMargin = maxExpected * VALIDATION_MARGIN;
 
-  if (coinsEarned < minWithMargin || coinsEarned > maxWithMargin) {
+  if (coinsEarned < 0 || coinsEarned > maxWithMargin) {
     reasons.push(
       `Coins earned ${coinsEarned} outside expected range ` +
-      `[${minWithMargin.toFixed(0)}, ${maxWithMargin.toFixed(0)}] ` +
+      `[0, ${maxWithMargin.toFixed(0)}] ` +
       `for ${kills} kills and ${bossKills} boss kills`
     );
   }
 
-  // Sanity check: coins spent should not exceed coins earned
-  if (submission.coinsSpent > coinsEarned) {
+  // Sanity check: coins spent (revives) come from the player's wallet balance, not just this run's earnings
+  const revives = Math.max(0, Math.floor(breakdown?.revives ?? 0));
+  const maxReviveSpend = revives * REVIVE_COST;
+  if (submission.coinsSpent < 0 || submission.coinsSpent > maxReviveSpend) {
     reasons.push(
-      `Coins spent (${submission.coinsSpent}) exceeds coins earned (${coinsEarned})`
+      `Coins spent (${submission.coinsSpent}) invalid for ${revives} revive(s) (max ${maxReviveSpend})`
     );
   }
 

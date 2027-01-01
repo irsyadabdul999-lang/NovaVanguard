@@ -1,192 +1,222 @@
 # NOVA VANGUARD — 3D Endless Space Shooter
 
-Game arcade 3D lengkap dalam satu web app: React + TypeScript + Tailwind CSS + Three.js.
-Seluruh aset dibuat secara prosedural (model 3D, tekstur PBR, partikel, bloom, efek suara Web Audio) —
-**tanpa file eksternal** (.glb/.obj/.hdr/.mp3/.wav), sehingga tidak ada broken link / 404.
+Game arcade 3D berbasis web: **React 19 + TypeScript + Tailwind CSS v4 + Three.js + Firebase (Authentication, Firestore, Cloud Functions)**.
+
+Model 3D, tekstur PBR prosedural, partikel GPU, bloom, skema senjata, dan efek suara Web Audio dibuat secara prosedural di kode, dipadukan dengan aset gambar lokal statis untuk logo dan avatar pilot (`public/assets/`).
+
+---
 
 ## Cara Menjalankan
 
-| Cara | Langkah |
+| Perintah | Fungsi |
 | --- | --- |
-| **Langsung (tanpa server)** | Buka file `NOVA-VANGUARD.html` di browser modern (Chrome / Edge / Firefox / Safari). Build single-file: seluruh JS & CSS tertanam di dalamnya. |
-| **Development** | `npm install` lalu `npm run dev` → buka alamat yang tercetak (default `http://localhost:5173`). |
-| **Build ulang** | `npm run build` → menghasilkan `dist/index.html` (satu file, siap dipublish ke hosting statis mana pun). |
+| `npm install` | Pasang seluruh dependency frontend |
+| `npm run dev` | Jalankan dev server Vite di `http://localhost:3000` |
+| `npm run build` | Type check (`tsc --noEmit`) + build produksi (`dist/index.html`, single-file via `vite-plugin-singlefile`) |
+| `npm run preview` | Pratinjau hasil build produksi secara lokal |
+| `npm run typecheck` / `npm run lint` | Pemeriksaan tipe TypeScript ketat (`tsc --noEmit`) |
+| `npm run emulators` | Jalankan Firebase Emulators lokal |
+| `npm run emulators:export` | Jalankan emulator dengan ekspor/impor data di `./firebase-data` |
+| `npm run functions:build` | Compile Cloud Functions di folder `functions/` (jalankan `npm install` di `functions/` terlebih dahulu) |
 
-`npm run typecheck` menjalankan pemeriksaan tipe TypeScript ketat (`tsc --noEmit`).
+---
+
+## Konfigurasi & Deploy Firebase
+
+Panduan lengkap tersedia di `FIREBASE_SETUP.md` dan `FIREBASE_QUICKSTART.md`.
+
+### Environment Variables (`.env.example`)
+Salin `.env.example` menjadi `.env` (jangan pernah commit kredensial rahasia):
+
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_STORAGE_BUCKET`
+- `VITE_FIREBASE_MESSAGING_SENDER_ID`
+- `VITE_FIREBASE_APP_ID`
+- `VITE_FIREBASE_APP_CHECK_RECAPTCHA_SITE_KEY` *(opsional)*
+- `VITE_FIREBASE_APP_CHECK_DEBUG_TOKEN` *(opsional)*
+- `VITE_USE_EMULATOR` *(opsional)*
+
+Proyek juga menggunakan `firebase-applet-config.json` untuk konfigurasi default runtime applet.
+
+### Skrip Deploy (`package.json`)
+| Perintah | Fungsi |
+| --- | --- |
+| `npm run deploy:rules` | Deploy `firestore.rules` |
+| `npm run deploy:indexes` | Deploy `firestore.indexes.json` |
+| `npm run deploy:hosting` | Build + deploy Firebase Hosting |
+| `npm run functions:deploy` | Build + deploy Cloud Functions |
+| `npm run deploy:all` | Build frontend & functions + deploy seluruh layanan |
+
+> **Catatan sebelum deploy manual ke domain custom / project sendiri:**
+> 1. Pastikan `.firebaserc`, `firebase.json`, dan konfigurasi client (`firebase-applet-config.json` / `.env`) mengarah ke **project Firebase yang sama** (saat ini `.firebaserc` masih menunjuk `nova-vanguard-prod` sementara `firebase-applet-config.json` menunjuk `climbing-variety-zpnh2`).
+> 2. Jika memakai database Firestore non-default, cantumkan field `"database"` di bagian `firestore` pada `firebase.json` agar deploy rules tidak mengarah ke `(default)`.
+> 3. Tambahkan domain hosting Anda (mis. `nova-vanguard.web.app`) ke **Authentication → Authorized domains** di Firebase Console.
+> 4. Jalankan `firebase login`, lalu `npm run deploy:hosting`.
+
+---
 
 ## Kontrol
 
 | Aksi | Desktop | Mobile |
 | --- | --- | --- |
-| Gerak | `WASD` / tombol panah | Joystick virtual di kiri layar (drag) |
+| Gerak | `WASD` / tombol panah | Joystick virtual di kiri layar (drag, *dead zone* 12%) |
 | Tembak | `Space` / klik kiri (Auto-Fire aktif secara default) | Otomatis (Auto-Fire) |
 | Skill Aktif | `E` / `Q` / klik kanan | Tombol **SKILL** |
 | Dash / Roll | `Shift` | Tombol **DASH** |
 | Pause | `P` / `Esc` | Tombol pause di kanan atas |
 | Hangar | Drag mouse untuk memutar 360°, scroll untuk zoom | Drag / swipe |
 
-## Fitur
+---
 
-- **Hangar 3D interaktif** (antarmuka "Tactical Aerospace Telemetry" — lihat `DESIGN.md`: top bar tipis dengan koin/rekor + navigasi Achievement · Riwayat · Katalog · Settings, daftar Armada ramping dengan **foto setiap kapal** (snapshot model 3D yang sama dengan Katalog: berwarna sesuai cat pemain jika sudah dibeli, hologram sian jika terkunci), viewport 3D ≥ 55% dengan corner calibration ticks, panel kanan 3 tab `SPEK | CAT | KONTRAK` (tab SPEK memuat **gambar skema 2D prosedural persegi** untuk Tipe Tembakan / Skill Aktif / Skill Pasif — `Schematics.tsx`: gambar `72px` di kiri, label + deskripsi di kolom sampingnya — teks selalu sejajar dengan gambar dan turun ke bawah di sampingnya, tidak pernah di bawah gambar; muat tanpa scroll pada 1440×900 untuk semua kapal) + footer CTA ber-chamfer; di bawah 1024 px menjadi strip Armada + viewport atas + *bottom sheet* ber-tab) dengan platform kalibrasi matte, 10 pesawat bersiluet unik — sembilan simetris cermin kiri-kanan,
-  Phantom (HP 2) sengaja asimetris (hologram untuk yang terkunci + harga koin);
-  kustomisasi warna 3 zona (bodi / aksen / glow) dengan preset & picker HEX yang tersimpan per pesawat.
-- **10 senjata + 10 skill aktif + 10 skill pasif** yang berbeda (laser kembar, jarum tri-burst, flak, beam termal menembus,
-  cryo shard pecah, cakram ricochet, rudal homing, chain lightning, gelombang prism, Omega tri-mode, dsb.).
-- **13 jenis rintangan/musuh**: meteor (besar/sedang/kecil), geode kristal, magma (chain reaction), besi berzirah, ranjau proximity,
-  satelit, laser gate, hyper-comet, drone formasi, anomali gravitasi — plus **4 varian Bos**, satu per sektor: **Bastion Dreadnought**
-  (laser terarah, meriam ganda, mortir), **Tempest Weaver** (sapuan beam, cross laser, spiral), **Helios Colossus** (kolom thermal,
-  dash, ring), **Eclipse Leviathan** (drone pendamping, tarikan gravitasi). **Keempat bos memiliki rentang tier yang
-  sama, MK-I sampai MK-VI** — tier yang lebih tinggi menambah weak point (3 → 4 di MK-II/III → 5 di MK-IV–VI) & pola
-  serangan; **ENRAGE** di bawah 50% HP, dan **timer OVERDRIVE** yang terlihat di HUD — bos tidak pernah kabur, ia hanya
-  makin ganas sampai dihancurkan. **Titik lemah = bola-bola menyala, tiap bola dengan HP-nya sendiri:** hanya bola yang
-  bisa dilukai (bodi/zirah menyerap peluru tanpa damage), dan bola yang ditembak itulah yang hancur; bar HP bos tetap
-  satu baris (jumlah HP semua bola) dan bos tumbang saat bola terakhirnya hancur. Semua slot bola berada di sisi depan
-  model dan ayunan bos **dipangkas agar setiap bola selalu berada di dalam jangkauan tembakan lurus dari tepi area main**
-  di rasio layar apa pun — tidak ada bola yang hanya bisa dilukai senjata homing. Gerak bos kontinu: fase sway hanya
-  maju saat *hold*, jadi setelah sebuah serangan (atau saat ENRAGE / OVERDRIVE mengubah kecepatan) bos melanjutkan dari
-  posisinya — tanpa "blink"; lunge dash Helios (telegraf 0,6 s) kembali dengan glide mulus. **Tangga bos (urutan
-  tetap, 24 pertarungan):** Bos 1 MK-I → Bos 2 MK-I → Bos 3 MK-I → Bos 4 MK-I → Bos 1 MK-II → Bos 2 MK-II → … →
-  Bos 4 MK-VI. Empat pertarungan pertama masuk lewat sektornya (±30 s setelah sektor dimasuki: Bastion ≈30 s,
-  Tempest ≈90 s, Helios ≈150 s, Leviathan ≈210 s) dan slot itu **tetap ditunggu** sampai bosnya benar-benar muncul;
-  dari Bos 1 MK-II setiap pertarungan berikutnya dimulai ±25 s setelah bos sebelumnya hancur. Anak tangga dihitung
-  dari bos yang dikalahkan pada run itu, jadi seorang bos tidak pernah muncul sebelum bos di depannya dikalahkan.
-  **Setiap anak tangga lebih sulit dari di bawahnya** — HP per bola 20 → 45 (total 60 → 225), kecepatan proyektil
-  ×1,0 → ×1,3, timer overdrive 45 → 28 s, pool serangan melebar di MK-II/III, skor 5.000 → 25.000 dan koin
-  100–250 → 400–900 — semuanya naik satu per satu di setiap anak tangga (`src/data/bosses.ts`). Setelah Bos 4 MK-VI
-  dikalahkan ia terus kembali di MK-VI; tarikan gravitasinya berakhir bersama serangannya. Evolusi tier hanya
-  berlaku **di dalam satu run** (dihitung dari bos yang sudah dikalahkan pada run itu); setiap run baru — dari Hangar
-  maupun **MAIN LAGI** dari Debrief — selalu dimulai dari **MK-I**, sementara rekor seumur hidup (total bos, Top 5,
-  achievement MK-II/III, kontrak, Codex) tersimpan permanen. **Katalog** bos punya pemilih tier (segmen MK di bawah
-  model 3D, MK-I–MK-VI) untuk melihat jumlah titik lemah, HP, pola serangan, skor & hadiah tiap versi MK — **tiap
-  halaman tier terbuka hanya setelah tier itu sendiri dikalahkan** (`stats.bossTierKills`): mengalahkan MK-I membuka
-  MK-I saja, MK-II tampil sebagai hologram bergembok sampai MK-II dimenangkan; toast `Data Katalog terbuka: <bos>
-  <MK>` muncul saat tier baru pertama kali ditaklukkan.
-- **Event Gelombang** (mulai menit 2.5, tiap ±60–90 s, 15–20 s, banner tipis `EVENT:`): Hujan Meteor Diagonal, Koridor Ranjau
-  (1–2 jalur aman), Sapuan Laser Kembar. Kesulitan terus naik (logaritmik) dengan **lantai timer spawn & batas jumlah** sehingga layar
-  tidak pernah dibanjiri rintangan walau bermain 10+ menit.
-- **Buff 3 kategori** (Permanen / Sementara / Situasional) + Repair Kit & Coin Cluster.
-- **Game feel**: hitbox adil, Near Miss (+150 & combo), hitstop, screen shake, i-frames 1,5 s, vignette merah HP kritis, damage telegraphing, slow-motion saat hancur.
-- **4 sektor** yang bertransisi mulus (Asteroid Belt → Ion Nebula → Solar Storm → Deep Void) dengan warna kabut, cahaya, nebula & kecepatan warp berbeda.
-- Skor, combo ×1→×10, koin, **25 achievement** (toast real-time + SFX; di daftar Achievement setiap baris menampilkan bar selebar baris penuh sampai pojok kanan + `kini / target · cakupan` seperti tab Kontrak — syarat per-run memakai **rekor** (nilai terbaik dalam satu run, `stats.runRecords`), terbuka → bar penuh emerald; hadiah koinnya **tidak** dibayar otomatis — diklaim lewat tombol **Klaim** di modal Achievement atau di baris Ringkasan Progres), revive (250 koin / Emergency Revive Omega),
-  Mission Debrief / Ringkasan Progres (satu panel matte: skor hero, rincian koin run + baris achievement / kontrak yang terbuka run itu beserta tombol **[Klaim]**, biaya revive, strip 6 metrik, progres unlock pesawat berikutnya dengan bar ter-clamp ≤ 100% dan tautan `Ke Hangar →`, tombol `Salin`). **Mengakhiri misi dari Pause** ("Kembali ke Hangar" /
-  "Ulangi Misi") meminta konfirmasi lalu menyimpan progres persis seperti misi selesai — tanpa penawaran revive dan tanpa simpan ganda.
-- **Reticle senjata adaptif** (10 desain, satu per pesawat): bentuk dan posisinya dihitung dari parameter senjata sungguhan (offset muzzle,
-  sudut sebar, jangkauan homing, jarak ricochet, jangkauan chain, lebar beam) dengan proyeksi `Vector3.project(camera)` tiap titik
-  tembak terhadap rintangan yang bisa ditembak. Cyan `#7dd3fc` saat kosong → amber `#FBBF24` (≈100 ms) saat ada target sejajar di jalur
-  tembak; feedback tipis saat menembak; **penanda kena `×`** (≈110 ms, pooled) di titik tabrakan sebenarnya. Penanda jalur
-  berukuran jelas (ring + titik tengah + halo, garis 1,5 px) dan berskala dengan tinggi layar (1,0 pada 800 px → 1,35 pada 1080p). **Satu penanda per proyektil**:
-  layout tembakan (`Volley.ts`) dipakai bersama oleh `fireProjectiles()` dan reticle, sehingga Weapon Overclock menambah proyektil *dan* penanda dengan jumlah yang sama
-  (mis. VX-01: 2 titik → 3 → … → 6); penanda menyusut otomatis pada tembakan rapat. Wingman Drone tidak menambah penanda. Digambar di canvas 2D overlay (`pointer-events: none`, tanpa re-render React),
-  mengikuti toggle **Tampilkan Crosshair**, dan otomatis mengikuti ukuran layar.
-- **Penanda rekor**: HUD tidak lagi menampilkan rekor lama selama bermain; badge tipis `HAMPIR REKOR` muncul saat ≥ 85% rekor dan `REKOR BARU` (chime sintetis, skor berubah amber) begitu dilewati; rekor lama tetap terlihat di Hangar dan Ringkasan Progres.
-- **Tactical Scan**: saat rintangan/bos varian baru muncul pertama kali, slow-mo singkat (waktu nyata ≤2,2 s, kamera tidak bergeser),
-  kotak lock sudut — selalu tepat pada posisi rintangannya dan **berukuran mengikuti rintangan** (radius visualnya
-  yang diproyeksikan ke layar: minimum 44 px untuk yang kecil, membesar saat rintangan mendekat; bos ≈ 230 px) — corner bracket
-  `1px` ice-cyan, garis putus-putus ke kartu matte ringkas (judul rintangan + satu kalimat kiat) yang di-clamp di tepi layar
-  sisi terlapang (menjauh dari HUD atas, modul skill kiri-bawah, dan strip buff kanan-bawah), tombol **LEWATI** / `Space` / `Enter`.
-  **Gating intro 10 s**: mulai dari lama jendela intro 4 s di awal run, selama 10 s setelah sebuah call-out ditutup, selama call-out
-  berjalan, dan selama ada rintangan baru yang sedang menuju scan-nya, *Spawner* **tidak mengeluarkan rintangan yang belum pernah
-  ditemukan** — slotnya diganti rintangan yang sudah dikenal di sektor/gelombang itu, sehingga rintangan baru hanya muncul pada slot yang
-  bisa langsung di-scan saat kemunculan pertamanya (timer realDelta, berhenti saat pause, tidak terpengaruh slow-mo). **Bos dan
-  rintangan baru tidak pernah berebut scan:** jenis rintangan yang belum ditemukan tidak diperkenalkan selama bos sedang
-  bertarung maupun dalam ±6 detik sebelum bos muncul (`Spawner.holdNew`) — slotnya diisi rintangan yang sudah dikenal —
-  jadi call-out rintangan baru tidak pernah terlewati karena scan bos. Bila rintangan baru sudah datang lebih dulu lalu bos
-  muncul, keduanya tetap ada: rintangan yang sudah menunggu tetap di-scan lebih dulu, bos langsung menyusul. Jadwal bos
-  tidak pernah tertahan dan scan bos boleh langsung memotong jendela intro; scan biasa ditunda sebentar (≤0,4 s) bila
-  tabrakan mengancam.
-  `timeScale` naik mulus (0,5–0,8 s) ke target aktif setelah slow-mo tanpa menimpa slow-mo lain. Di desktop kartunya **menempel di tepi layar
-  pada sisi rintangan itu** (garis pemimpin pendek; berpindah ke tepi sebelahnya bila kotak kunci akan tertutup); di layar sentuh/portrait kartu tetap di samping reticle.
-  Temuan pertama tersimpan permanen (Codex) dan memberi **Data Scan +50 koin**. Bisa dimatikan / direset di Settings (Tactical Scan OFF
-  mematikan gating; Reset Data Scan juga menghapus daftar temuan dan mereset jendela intro).
-- Pause (satu judul `DIJEDA`, strip metrik Skor · Wave · Koin, aksi ramping, kontrak di blok samping / lipatan) → Settings: panel dengan header (X) dan tombol Selesai tetap terlihat di layar mana pun, isi baris menggulir
-  (dulu panel bisa melewati tinggi layar sehingga tombolnya tak terjangkau). Bar HP HUD memakai HP pesawat yang dipilih sejak
-  frame pertama animasi *launch*.
-- Kontrol sentuh: joystick kiri memakai *dead zone* 12% (jempol diam tidak menggeser pesawat) dan sumbunya di-reset saat HUD
-  dibongkar / pause / run baru — tidak ada lagi pesawat yang "terseret" karena sumbu nyangkut.
-- **Katalog terpadu 3 tab** (`BUFF | RINTANGAN | KONTROL`) + Inspektor Model 3D interaktif (`Drag: Putar · Scroll: Zoom`, paginasi, strip thumbnail). **Katalog bergambar** (12 rintangan + 4 bos + 20 buff): tiap entri menampilkan snapshot model 3D aslinya (dirender di latar belakang
-  dari kode yang sama dengan game — tanpa file gambar). **Klik entri → halaman detail** di dalam popup Katalog (X / klik latar / Escape dari halaman detail kembali ke daftar
-  katalog, bukan ke Hangar): model 3D interaktif
-  di platform hologram (**drag untuk memutar, scroll / pinch untuk zoom**, tombol reset) + data lengkap (bahaya, ketahanan, skor/koin,
-  sektor, kiat) dan navigasi ◀ ▶ antar entri. Rintangan/bos yang belum ditemukan tetap bisa dibuka tapi tampil sebagai **hologram
-  wireframe sian** (material yang sama dengan pesawat yang belum dibeli) + petunjuk saja. Codex tetap progresif: `X / Y Ditemukan`.
-  Aturan pembukaan: rintangan terbuka lewat Tactical Scan pertamanya, sedangkan **kartu bos hanya terbuka setelah variannya
-  dikalahkan minimal sekali** (rekor seumur hidup `bossVariantKills`) — bertemu, terscan, atau kalah menghadapinya belum membuka.
-  **Halaman tier bos dibuka per tier** (`bossTierKills`): segmen MK yang belum dikalahkan memakai gembok, dan memilihnya
-  menampilkan hologram + `Data tier ini masih terkunci` + cara membukanya (lihat bagian bos).
-- **3 Kontrak Aktif** (akumulasi / per-run, termasuk target pesawat tertentu). Progres dihitung saat misi berakhir; kontrak yang targetnya tercapai menunggu
-  tombol **[Klaim]** (tab Kontrak Hangar, blok Pause, atau baris Ringkasan Progres) — koin baru masuk saat diklik, slot lalu terisi kontrak baru. Angka di tab Kontrak
-  dan titik koin di navigasi Achievement menunjukkan hadiah yang menunggu.
-- **Riwayat Skor (Top 5)** dari Top Bar Hangar (skor, wave, sektor, pesawat, durasi, bos, tanggal) + penanda saat run masuk Top 5.
-- Settings baru: **Intensitas Efek / Bloom** (Normal / Lembut / Mati, langsung diterapkan), Tampilkan Crosshair, Tactical Scan,
-  reset data scan/codex saja. Batas keras buff permanen (Overclock Lv5, Hull +4, Cooling −50%, Magnet 3, Bounty 4, Wingman 3 drone
-  total) — buff yang sudah maksimal berubah jadi `MAX → +40 KOIN` / `MAX → +1 HP`.
-- **Audio prosedural** Web Audio: tembakan unik per pesawat, ledakan, denting koin berundak, pickup per kategori, skill, peringatan, ambien synth — dengan mute & volume slider.
-- **Penyimpanan** `localStorage`: koin, pesawat, warna, high score, sektor terbaik, achievement, pengaturan (kualitas grafis, shake, auto-fire, sensitivitas, audio).
+## Fitur Utama
 
-## Struktur
+### Akun, Cloud Save & Leaderboard
+- **Entry Gate** (`EntryGate.tsx`) dengan dukungan **Google Sign-In** dan **Guest (Anonymous)** melalui Firebase Authentication, plus alur pembuatan **Callsign** unik (`CallsignSetup.tsx`) dan **6 avatar pilot** (`public/assets/avatar/`).
+- **Migrasi save lokal** (`src/lib/migration.ts`): progres lama di `localStorage` (`nova_vanguard_save_v1`) dapat dimigrasikan ke akun cloud tanpa menghilangkan koin, pesawat, warna, atau rekor.
+- **Profil Pilot** (`Profile.tsx`) dengan snapshot armada 3D terbaru yang sinkron dengan Hangar, **Global Leaderboard Top 10** (`Leaderboard.tsx`), dan **Pengelolaan Akun** (`AccountModals.tsx`: tautkan akun Google, ganti callsign/avatar, hapus data akun).
+- **Backend opsional Cloud Functions** (`functions/src/`): sesi run berbasis nonce (`startRun`, `submitRunCheckpoint`, `requestRevive`, `finalizeRun`), validasi anti-cheat (`validators.ts` + `balance.ts`), dan mutasi ekonomi (`purchaseShip`, `saveShipColors`, `selectShip`, `claimAchievement`, `claimContract`, `resetCodex`, `deleteAccountData`).
 
-```
+### Hangar 3D & Armada
+- **Antarmuka "Tactical Aerospace Telemetry"** (lihat `DESIGN.md`): top bar tipis (koin, rekor, navigasi Achievement · Riwayat · Leaderboard · Profil · Katalog · Settings), daftar Armada ramping dengan **foto snapshot 3D terbaru tiap kapal** (berwarna sesuai cat pemain jika sudah dimiliki, hologram sian jika terkunci), viewport 3D dengan platform kalibrasi matte, panel kanan 3 tab `SPEK | CAT | KONTRAK`, dan footer CTA ber-chamfer. Responsif di bawah `1024px` (strip Armada + viewport atas + *bottom sheet*).
+- **10 pesawat prosedural bersiluet unik** (9 simetris cermin kiri-kanan, **Phantom** sengaja asimetris) dengan bodi & fairing PBR, cockpit kaca, afterburner mengarah ke belakang (`+Z`), serta kustomisasi warna 3 zona (bodi / aksen / glow) dengan preset & picker HEX per pesawat.
+- **Tab SPEK** memuat skema 2D prosedural persegi (`Schematics.tsx`) untuk masing-masing **Tipe Tembakan**, **Skill Aktif**, dan **Skill Pasif**.
+- **10 senjata + 10 skill aktif + 10 skill pasif** berbeda (laser kembar, jarum tri-burst, flak plasma, beam termal menembus, cryo shard pecah, cakram ricochet, rudal homing, chain lightning, gelombang prism, Omega tri-mode).
+
+### Musuh, Bos & Progresi
+- **12 jenis rintangan/musuh** (meteor besar/sedang/kecil, geode kristal, magma dengan *chain reaction*, besi berzirah, ranjau proximity, satelit, laser gate, hyper-comet, drone formasi, anomali gravitasi) + **4 varian Bos**:
+  - **Bastion Dreadnought** (Sektor 1)
+  - **Tempest Weaver** (Sektor 2)
+  - **Helios Colossus** (Sektor 3)
+  - **Eclipse Leviathan** (Sektor 4)
+- **Tangga Bos 24 pertarungan (urutan tetap):** Bos 1–4 **MK-I** muncul di masing-masing sektornya (±30 s setelah sektor dimasuki), dilanjutkan MK-II hingga **MK-VI** (±25 s setelah bos sebelumnya tumbang). HP per bola `20 → 45` (total `60 → 225`), proyektil `×1.0 → ×1.3`, overdrive `45 s → 28 s`, skor `5.000 → 25.000`, dan koin `100–250 → 400–900`.
+- **Titik lemah berbentuk bola menyala** (hanya bola yang menerima damage; selalu berada di jangkauan tembakan lurus pada semua rasio layar), **ENRAGE** di bawah 50% HP, dan timer **OVERDRIVE**. Evolusi MK berlaku per run (run baru selalu mulai dari MK-I), sedangkan rekor seumur hidup (`bossVariantKills`, `bossTierKills`) tersimpan permanen.
+- **4 sektor dengan transisi mulus:** Asteroid Belt → Ion Nebula → Solar Storm → Deep Void.
+- **Event Gelombang** (mulai menit 2,5, tiap ±60–90 s): Hujan Meteor Diagonal, Koridor Ranjau, Sapuan Laser Kembar.
+
+### Gameplay, HUD & Katalog
+- **Buff 3 kategori** (Permanen / Sementara / Situasional) + *Repair Kit* & *Coin Cluster*, dengan batas keras stack (`MAX → +40 KOIN` / `MAX → +1 HP`).
+- **Game feel:** hitbox adil, Near Miss (`+150` & combo), hitstop, screen shake, i-frames, vignette HP kritis, *damage telegraphing*, slow-mo saat hancur.
+- **Reticle senjata adaptif** (`WeaponReticle.tsx` + `Volley.ts`): 10 desain sesuai parameter nyata senjata, 1 penanda per proyektil (tersinkron dengan Weapon Overclock), status sejajar amber, penanda kena `×`, dan toggle di Settings.
+- **Tactical Scan & Codex:** slow-mo singkat + kotak lock sudut mengikuti radius proyeksi rintangan saat temuan pertama (+50 koin), *gating* intro & prioritas bos (`Spawner.holdNew`), dapat dimatikan atau direset dari Settings.
+- **Katalog 3 tab** (`BUFF | RINTANGAN | KONTROL`) bergambar snapshot 3D asli dengan inspektor 3D interaktif (`Drag: Putar · Scroll/Pinch: Zoom`), pemilih tier bos MK-I–MK-VI yang terbuka per `bossTierKills`.
+- **25 Achievement** (progres bar berbasis rekor per-run & akumulasi, klaim manual lewat tombol **Klaim**), **3 Kontrak Aktif** (klaim manual), **Riwayat Skor (Top 5)**, **Revive** (250 koin / *Emergency Revive* Omega), dan **Mission Debrief** lengkap.
+- **Audio prosedural** Web Audio API (tembakan unik per pesawat, ledakan, koin berundak, pickup, skill, peringatan, ambien synth) + kontrol mute & volume.
+- **Settings lengkap:** kualitas grafis, intensitas efek / bloom (Normal / Lembut / Mati), screen shake, auto-fire, sensitivitas, crosshair, Tactical Scan, reset data scan/codex, serta audio.
+
+---
+
+## Struktur Proyek
+
+```text
+public/
+  assets/
+    avatar/                6 aset avatar pilot (.webp)
+    logo/                  Favicon (16/32/64) & logo Nova Vanguard (128/512, .png/.webp)
 src/
-  types.ts                 Definisi tipe bersama
+  types.ts                 Definisi tipe game bersama
+  types/
+    firebase.ts            Tipe dokumen Firestore, RunStatus, validasi callsign & konstanta
+  lib/
+    firebase.ts            Inisialisasi Firebase App, Auth, Firestore, Functions & App Check
+    api.ts                 Klien API (Firestore & panggilan Cloud Functions)
+    errors.ts              Normalisasi pesan error Firebase/aplikasi
+    migration.ts           Migrasi save localStorage ke akun cloud
   data/
-    ships.ts              10 definisi pesawat (stat, senjata, skill, pasif, preset warna)
-    buffs.ts              Buff & pickup (kategori, durasi, stack, bobot drop)
-    achievements.ts        25 Achievement + fungsi pengecekan (skill / mekanik / armada / progresi) + progres bar tiap achievement
-    obstacles.ts           Katalog rintangan (codex, tip Tactical Scan, statistik dasar)
-    bosses.ts              4 varian bos + tangga 24 pertarungan (urutan tetap) + skala kesulitan per anak tangga (HP bola, kecepatan proyektil, timer overdrive, skor, koin, serangan)
-    contracts.ts           Template & generator kontrak, nilai metrik per run, klaim manual (claimContract)
-    codex.ts               Daftar kunci Codex + migrasi temuan untuk save lama
+    ships.ts               10 definisi pesawat (stat, senjata, skill, pasif, preset warna)
+    buffs.ts               20 buff & pickup (kategori, durasi, stack, bobot drop)
+    achievements.ts        25 achievement + evaluasi & progres bar
+    obstacles.ts           Katalog rintangan (codex, tip Tactical Scan, statistik)
+    bosses.ts              4 varian bos + tangga 24 pertarungan & skala kesulitan MK-I–MK-VI
+    contracts.ts           Template, generator, evaluasi & klaim kontrak
+    codex.ts               Daftar kunci Codex & helper progres tier bos
     sectors.ts             4 sektor (palet cahaya, nebula, warp)
   game/
-    instance.ts           Singleton engine + store toast
-    GameEngine.ts         Inti: renderer, composer/bloom, loop (realDelta vs timeScale), kamera chase, hangar, launch, HUD snapshot,
-                          Tactical Scan (jendela intro + antrean scan, prioritas bos), rekor, finalizeRun() (satu sumber kebenaran akhir run, idempoten)
-    Volley.ts              Layout satu tembakan (muzzle, offset, kecepatan) — sumber tunggal bagi fireProjectiles() dan reticle
-    WeaponReticle.ts       Reticle senjata adaptif per pesawat: satu penanda per proyektil, proyeksi jalur tembak ke layar, status sejajar, penanda kena (canvas 2D overlay)
-    Combat.ts              Tabrakan, near-miss, buff (batas keras + konversi MAX), skill aktif, kerusakan & penghancuran, penghitung run
-    Boss.ts                AI 4 varian bos + tier MK, ENRAGE, OVERDRIVE (semua serangan bertelegraph)
-    Spawner.ts             Wave director: kesulitan logaritmik, lantai timer (komet ≥3.5 s, gate ≥5.5 s…), batas jumlah, Event Gelombang,
-                          tangga bos 24 pertarungan urut tetap (slot 4 sektor selalu ditunggu; sisanya ±25 s setelah bos sebelumnya),
-                          gating intro + `holdNew`: rintangan belum ditemukan ditahan selama
-                          jendela intro maupun saat bos bertarung / ±6 s sebelum bos muncul
-    ShipFactory.ts         10 pesawat prosedural (lathe, extrude, cockpit kaca, thruster, animasi) + drone
-    ObstacleFactory.ts     Pabrik & pool 13 jenis rintangan (tekstur PBR prosedural)
+    instance.ts            Singleton engine + store toast
+    GameEngine.ts          Inti loop, renderer/bloom, kamera, hangar, launch, Tactical Scan & finalizeRun()
+    Volley.ts              Sumber tunggal tata letak tembakan (dipakai senjata & reticle)
+    WeaponReticle.ts       Reticle senjata adaptif pada canvas 2D overlay
+    Combat.ts              Tabrakan, near-miss, buff, skill aktif, kerusakan & penghitung run
+    Boss.ts                AI 4 varian bos, tier MK, ENRAGE, OVERDRIVE
+    Spawner.ts             Wave director, kesulitan logaritmik, Event Gelombang & jadwal bos
+    ShipFactory.ts         10 model pesawat prosedural (PBR, cockpit, afterburner) + drone
+    ObstacleFactory.ts     Pabrik & pool 12 rintangan + 4 bos (tekstur PBR prosedural)
     ProjectileSystem.ts    Proyektil pemain & musuh (InstancedMesh)
     PickupSystem.ts        Koin (InstancedMesh) & pickup buff (pool)
-    CodexGallery.ts        Galeri Katalog: model pratinjau + hologram (material pesawat terkunci), potret mini di latar belakang
-                           (satu frame kecil tiap ~90 ms, konteks GL dilepas saat selesai), viewer turntable 3D untuk halaman detail
-    ParticleSystem.ts      Partikel GPU (THREE.Points + shader, pooled)
-    Environment.ts         Starfield, warp streaks, nebula, pencahayaan, transisi sektor, platform hangar
+    CodexGallery.ts        Renderer snapshot 3D latar belakang & viewer inspektor Katalog
+    ParticleSystem.ts      Partikel GPU pooled (THREE.Points + shader)
+    Environment.ts         Starfield, warp streaks, nebula, pencahayaan, transisi sektor & platform hangar
     Fx.ts                  Shockwave, beam, warning line, lightning, dome, vortex, afterimage
     AudioEngine.ts         Sintesis SFX & ambien (Web Audio API)
-    TextureGenerator.ts    Tekstur kanvas prosedural (batu, magma, logam, nebula, hex, koin, sprite)
+    TextureGenerator.ts    Tekstur kanvas prosedural PBR (batu, magma, logam, kristal, nebula, sprite)
+    Save.ts                State profil & fallback/migrasi localStorage (nova_vanguard_save_v1)
     Input.ts, constants.ts
-    Save.ts                Profil pemain (localStorage) + **migrasi save lama**: field baru diberi default aman, koin/pesawat/warna/rekor
-                           tidak pernah dihapus (save lama tanpa `bossTierKills` dianggap telah mengalahkan MK-I tiap variannya);
-                           rekor tier per bos (`bossTierKills`) ditulis saat run selesai; temuan Codex untuk pemain lama
-                           diisi berdasarkan sektor terbaik; `stats.runRecords`
-                           (rekor terbaik dalam satu run per metrik, bar `Rekor` achievement per-run) ditulis saat run selesai
-  ui/                      Komponen React sesuai DESIGN.md: primitives.tsx (tombol chamfer CTA, tab, segmented, toggle, modal), icons.tsx
-                           (ikon buff/achievement + glyph bentuk kategori), Hangar.tsx, Hud.tsx (HUD + scan callout + kontrol sentuh),
-                           Screens.tsx (Pause, konfirmasi, Revive, Debrief), Menus.tsx (Settings, Achievement, Katalog +
-                           Inspektor 3D dengan tier terkunci per MK, Top 5), Contracts.tsx, Schematics.tsx (gambar skema 2D persegi: 10 senjata + 10 skill + 10 pasif,
-                           dipakai tab SPEK & modul skill HUD), CodexModel.tsx, CodexThumb.tsx
+  ui/
+    EntryGate.tsx          Gerbang masuk akun (Google / Guest)
+    CallsignSetup.tsx      Pemilihan callsign unik & avatar pilot
+    PilotAvatar.tsx        Komponen avatar pilot
+    AccountModals.tsx      Modal manajemen akun (tautkan Google, edit profil, hapus data)
+    Profile.tsx            Profil pilot + snapshot armada 3D
+    Leaderboard.tsx        Global Leaderboard Top 10
+    Hangar.tsx             Hangar 3D, daftar armada, tab SPEK / CAT / KONTRAK
+    Hud.tsx                HUD gameplay, Tactical Scan callout & kontrol sentuh
+    Screens.tsx            Pause, konfirmasi keluar/ulang, Revive, Mission Debrief
+    Menus.tsx              Settings, Achievement, Katalog + Inspektor 3D, Riwayat Top 5
+    Contracts.tsx          Tampilan & klaim kontrak aktif
+    Schematics.tsx         Skema 2D prosedural (10 senjata + 10 skill + 10 pasif)
+    CodexModel.tsx         Viewer 3D interaktif Katalog
+    CodexThumb.tsx         Thumbnail snapshot 3D Katalog / Hangar / Profil
+    primitives.tsx         Komponen UI dasar (tombol chamfer, tab, segmented, toggle, modal)
+    icons.tsx              Ikon buff/achievement & glyph kategori
+    CallsignSetupDemo.tsx, PilotAvatarDemo.tsx  (file demo internal, tidak dipakai di alur utama)
   App.tsx, main.tsx, index.css
-DESIGN.md                  Sumber aturan desain (token warna, tipografi, bentuk, motion, larangan anti-slop)
+functions/
+  src/
+    index.ts               Ekspor seluruh Cloud Functions
+    auth.ts, authHandlers.ts  Validasi auth, rate limit & inisialisasi dokumen pemain
+    balance.ts             Konstanta batas anti-cheat (sinkron dengan src/data/)
+    validators.ts          Pipeline validasi run anti-cheat
+    runSession.ts          startRun, submitRunCheckpoint, requestRevive, finalizeRun
+    economy.ts             purchaseShip, saveShipColors, selectShip, claimAchievement, claimContract, resetCodex, deleteAccountData
+tools/
+  check-ladder.ts          Verifikasi progresi tangga 24 bos
+  check-orb-reach.ts       Verifikasi jangkauan tembakan ke seluruh bola weak point bos
+  sim-spawner.ts           Simulasi jadwal & kepadatan spawner
+  verify-*.mjs             Skrip verifikasi bantu (skills, bosses, ladder, UI)
+DESIGN.md                  Aturan desain UI (token warna, tipografi, bentuk, motion)
+FIREBASE_SETUP.md          Panduan konfigurasi Firebase lengkap
+FIREBASE_QUICKSTART.md     Panduan ringkas Firebase
+security_spec.md           Spesifikasi keamanan Firestore & Cloud Functions
 ```
+
+---
+
+## Verifikasi & Pengujian
+
+Perintah pengecekan yang tersedia di repositori:
+
+```bash
+npm run lint                         # Type check TypeScript (tsc --noEmit)
+npm run build                        # Build produksi Vite + single-file
+npx eslint firestore.rules           # Validasi aturan keamanan Firestore
+npx tsx tools/check-ladder.ts        # Uji progresi 24 tahap bos
+npx tsx tools/check-orb-reach.ts     # Uji jangkauan bola weak point di 96 kombinasi
+npx tsx tools/sim-spawner.ts         # Simulasi spawner 210 pertarungan
+```
+
+---
 
 ## Catatan Teknis
 
-- Three.js r188: `PCFSoftShadowMap` sudah dihapus di versi ini — engine memakai `PCFShadowMap` + `shadow.radius` untuk tepi bayangan lembut.
-- Tipografi (DESIGN.md): Barlow Condensed (display/CTA) · IBM Plex Sans (UI) · IBM Plex Mono (semua angka, `tabular-nums`). Font Google dimuat **non-blocking**; bila jaringan tidak tersedia, fallback font sistem dipakai tanpa menghambat render.
-- Pixel ratio dibatasi `Math.min(devicePixelRatio, 2)` (rendah: 1, sedang: 1,5). Kualitas "Rendah" menonaktifkan bloom & shadow untuk perangkat lemah.
-- Gambar mini Katalog dirender dari model sungguhan dengan renderer WebGL kecil sementara (alpha, 192 px, WebP) lalu disimpan sebagai data URL;
-  konteks GL-nya dilepas begitu antrean kosong. Bila WebGL tidak tersedia, UI mundur ke ikon/gambar statis tanpa error.
-- Semua geometri/material/tekstur di-`dispose()` saat teardown; rintangan, proyektil, koin, pickup, partikel & FX memakai object pooling
-  (partikel mendaur ulang yang tertua saat pool penuh; garis peringatan dibatasi 6, ring 10).
-- Timer UI (kadensi HUD, jendela intro Tactical Scan, durasi slow-mo, hitstop) memakai **realDelta** (waktu nyata), terpisah dari `timeScale` gameplay.
-- Proyeksi layar (`project()`, kotak lock scan, reticle senjata) memakai matriks kamera frame yang sedang dirender (`syncCameraMatrix()`
-  dipanggil sebelum proyeksi — renderer sendiri baru memutakhirkannya di `render()`), dan kotak lock dipindah dengan `flushSync` agar
-  tidak tertinggal satu frame dari kanvas WebGL. HUD juga dipancarkan begitu animasi luncur dimulai, sehingga hull yang tampil
-  selalu milik pesawat yang baru dipilih (bukan snapshot run sebelumnya).
-- Key `localStorage` tetap `nova_vanguard_save_v1`; loader menggabungkan payload lama field-per-field.
+- **Three.js r188:** `PCFSoftShadowMap` telah dihapus; engine memakai `PCFShadowMap` + `shadow.radius` untuk tepi bayangan lembut.
+- **Perbaikan Geometri & Validasi Terbaru:**
+  - Normal/winding badan pesawat (`LatheGeometry` & cermin) diperbaiki agar tidak tembus pandang dan kerucut afterburner selalu mengarah ke belakang (`+Z`).
+  - Thumbnail armada di Hangar & Profil dirender ulang menggunakan desain 3D terbaru.
+  - Validator anti-cheat di `functions/src/validators.ts` diperbaiki agar revive memakai saldo dompet dan run dengan drop koin terlewat / bos MK-I tidak terkena *false positive*, sementara batas atas anti-cheat tetap aktif.
+  - `RunStatus` di `src/types/firebase.ts` diselaraskan dengan `'abandoned'` dari `functions/src/runSession.ts`.
+- **Tipografi (`DESIGN.md`):** Barlow Condensed (display/CTA) · IBM Plex Sans (UI) · IBM Plex Mono (angka, `tabular-nums`), dimuat non-blocking dengan fallback font sistem.
+- **Performa & Memori:** pixel ratio dibatasi `Math.min(devicePixelRatio, 2)` (rendah: 1, sedang: 1,5); kualitas *Rendah* menonaktifkan bloom & shadow; object pooling untuk rintangan, proyektil, koin, pickup, partikel & FX; semua geometri, material & tekstur di-`dispose()` saat teardown.
+- **Snapshot 3D Katalog & Hangar:** dirender lewat renderer WebGL kecil sementara (WebP alpha) lalu disimpan sebagai data URL; konteks GL dilepas setelah antrean kosong dan otomatis mundur ke ikon bila WebGL tidak tersedia.
+- **Sinkronisasi Frame:** timer UI, jendela intro Tactical Scan, slow-mo & hitstop memakai `realDelta` terpisah dari `timeScale`; proyeksi kotak lock scan dan reticle memakai `syncCameraMatrix()` agar presisi per frame.
+- **Penyimpanan Lokal:** key `localStorage` tetap `nova_vanguard_save_v1` dan aman dimigrasikan ke akun Firebase saat masuk.
