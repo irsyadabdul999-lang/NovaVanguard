@@ -139,18 +139,25 @@ export class ProjectileSystem {
       if (b.homing > 0) {
         const t = targetFinder(b.x, b.y, b.z, 40);
         if (t) {
-          DIR.set(t.x - b.x, t.y - b.y, t.z - b.z).normalize();
+          DIR.set(t.x - b.x, t.y - b.y, t.z - b.z);
           const sp = Math.hypot(b.vx, b.vy, b.vz);
-          Q.setFromUnitVectors(Z_AXIS, DIR);
-          // steer current velocity toward target by limited angle
-          P.set(b.vx / sp, b.vy / sp, b.vz / sp);
-          const angle = P.angleTo(DIR);
-          const maxTurn = b.homing * dt;
-          if (angle > maxTurn) {
-            AXIS.crossVectors(P, DIR).normalize();
-            P.applyAxisAngle(AXIS, maxTurn);
-          } else P.copy(DIR);
-          b.vx = P.x * sp; b.vy = P.y * sp; b.vz = P.z * sp;
+          if (DIR.lengthSq() > 1e-6 && sp > 1e-4) {
+            DIR.normalize();
+            Q.setFromUnitVectors(Z_AXIS, DIR);
+            // steer current velocity toward target by limited angle
+            P.set(b.vx / sp, b.vy / sp, b.vz / sp);
+            const angle = P.angleTo(DIR);
+            const maxTurn = b.homing * dt;
+            if (angle > maxTurn) {
+              AXIS.crossVectors(P, DIR);
+              if (AXIS.lengthSq() <= 1e-6) {
+                AXIS.set(Math.abs(P.y) < 0.9 ? 0 : 1, Math.abs(P.y) < 0.9 ? 1 : 0, 0).cross(P);
+              }
+              AXIS.normalize();
+              P.applyAxisAngle(AXIS, maxTurn);
+            } else P.copy(DIR);
+            b.vx = P.x * sp; b.vy = P.y * sp; b.vz = P.z * sp;
+          }
         }
       }
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;

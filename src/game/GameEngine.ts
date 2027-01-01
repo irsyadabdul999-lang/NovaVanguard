@@ -15,6 +15,7 @@ import { getObstacleDef } from '../data/obstacles';
 import { BOSS_DEFS, bossKey, ladderRungFor, romanTier } from '../data/bosses';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { isScanned, recordScan, SCAN_REWARD, DEFAULT_SETTINGS, commitRun, evaluatePassiveAchievements } from './Save';
+import { submitRunCheckpoint } from '../lib/api';
 import { clamp, damp, dist2, DT_MAX, HUD_HZ, lerp, rand, BOUND_X, BOUND_Y } from './constants';
 import { Input, type Action } from './Input';
 import { Environment } from './Environment';
@@ -49,6 +50,14 @@ export interface EngineCallbacks {
   onScan: (info: ScanInfo | null) => void;
 }
 
+export interface RunSessionInfo {
+  runId: string;
+  nonce: string;
+  serverStartedAt: number;
+  checkpointSeq: number;
+  lastCheckpointTime: number;
+}
+
 export interface DebriefMeta {
   isHighScore: boolean;
   isNewBestSector: boolean;
@@ -57,8 +66,16 @@ export interface DebriefMeta {
   nextShip: ShipDef | null;
   reason: FinalizeReason;
   previousHigh: number;
-  /** 1-based place in "Riwayat Skor (Top 5)" or null */
+  /** 1-based place in global leaderboard or null */
   topRank: number | null;
+  /** true while finalizeRun is validating the run on server */
+  verifying?: boolean;
+  /** true when server anti-cheat flagged the run */
+  flagged?: boolean;
+  /** true when player score is in global Top 10 */
+  inTop10?: boolean;
+  /** error text if finalization failed */
+  verifyError?: string | null;
   /** contracts whose target this run reached — their reward waits for the "Klaim" button */
   finishedContracts: ContractClaim[];
   /** the 3 active contracts as they stand after the run (progress reflects this run; finished ones wait for "Klaim") */
@@ -187,6 +204,39 @@ export class GameEngine {
   private isRunFinalized = false;
   private highScoreAtStart = 0;
   private recordBroken = false;
+  runSession: RunSessionInfo | null = null;
+  private lastBossKillsCkpt = 0;
+  private lastEventsCkpt = 0;
+
+  setRunSession(session: { runId: string; nonce: string; serverStartedAt: number } | null): void {
+    this.runSession = session
+      ? { ...session, checkpointSeq: 0, lastCheckpointTime: 0 }
+      : null;
+    this.lastBossKillsCkpt = 0;
+    this.lastEventsCkpt = 0;
+  }
+
+  private maybeCheckpoint(force = false): void {
+    const sess = this.runSession;
+    if (!sess || this.mode !== 'playing' || this.isRunFinalized) return;
+    const r = this.r;
+    const now = r.time;
+    const bossChanged = r.bossKills > this.lastBossKillsCkpt;
+    const eventChanged = r.eventsSurvived > this.lastEventsCkpt;
+    if (!force && !bossChanged && !eventChanged && now - sess.lastCheckpointTime < 15) return;
+    sess.lastCheckpointTime = now;
+    sess.checkpointSeq += 1;
+    this.lastBossKillsCkpt = r.bossKills;
+    this.lastEventsCkpt = r.eventsSurvived;
+    void submitRunCheckpoint(sess.runId, sess.nonce, sess.checkpointSeq, {
+      score: Math.floor(r.score),
+      kills: r.kills + r.enemies,
+      wave: r.wave,
+      sector: r.sector,
+      coins: this.runCoins(),
+      timeSec: Math.floor(r.time),
+    });
+  }
   // ── Tactical Scan ──
   private scan: { key: string; title: string; tip: string; obj: Obstacle; t: number; card: { x: number; y: number } | null; cardFixed: boolean; cardW: number; cardH: number } | null = null;
   /** real size of the call-out card (CSS px), reported by the UI once it has rendered */
@@ -774,6 +824,7 @@ export class GameEngine {
         this.env.setSector(sec - 1);
         this.callbacks?.onToast(`MEMASUKI SEKTOR ${sec} — ${getSector(sec - 1).name.toUpperCase()}`, 'ok');
         this.audio.playWarning();
+        this.maybeCheckpoint(true);
       }
       r.worldSpeed = Spawner.worldSpeed(r.time); // soft cap at MAX_SPEED
       this.spawner.update(s);
@@ -783,6 +834,7 @@ export class GameEngine {
       updateSkillEffects(this, s);
       updateBuffs(this, s);
       this.checkAchievementsLive(s);
+      this.maybeCheckpoint(false);
     } else if (this.mode === 'dying') {
       r.dyingT += dt;
       this.timeScale = damp(this.timeScale, 0.22, 3, dt);
@@ -1444,11 +1496,12 @@ export class GameEngine {
     this.endRun();
   }
 
-  /** Bank only the coins not yet written (delta) — safe to call any number of times (death → revive → death) */
+  /** Bank only the coins not yet written (delta) — when a cloud runSession is active, finalizeRun persists coins authoritatively */
   bankCoins(): void {
     const r = this.r;
     const total = this.runCoins();
     r.coins.total = total;
+    if (this.runSession) return;
     const delta = total - r.coinsBankedAmount;
     if (delta > 0) {
       r.coinsBankedAmount = total;
@@ -1456,11 +1509,17 @@ export class GameEngine {
     }
   }
 
-  /** paid revive from the offer screen (250 coins) */
+  /** paid revive from the offer screen (250 coins) — local fallback when no cloud session */
   revive(): void {
     if (this.mode !== 'revive') return;
     if (saveStore.get().coins < 250) { this.endRun(); return; }
     saveStore.update((d) => { d.coins -= 250; });
+    this.completePaidRevive();
+  }
+
+  /** Complete a paid revive after server confirmation */
+  completePaidRevive(): void {
+    if (this.mode !== 'revive') return;
     this.r.revivesPaid++;
     this.r.reviveSpent += 250;
     this.performRevive();
@@ -1507,13 +1566,17 @@ export class GameEngine {
     this.projectiles.clearEnemy();
     this.setMode('debrief');
     const run = this.buildRunStats(reason);
-    const res = commitRun(run); // stats, records, contract progress (done → waits for "Klaim"), Top 5, achievements (unlocked → waits for "Klaim")
-    for (const a of res.newAchievements) this.callbacks?.onAchievement(a);
+    const hasCloudSession = !!this.runSession;
+    const res = commitRun(run);
+    if (!hasCloudSession) {
+      for (const a of res.newAchievements) this.callbacks?.onAchievement(a);
+    }
     const next = SHIPS.filter((s) => !saveStore.get().unlocked.includes(s.id)).sort((a, b) => a.price - b.price)[0] ?? null;
     this.audio.setAmbientIntensity(0.3);
     this.callbacks?.onDebrief(run, {
       isHighScore: res.isHighScore, isNewBestSector: res.isNewBestSector, newAchievements: res.newAchievements,
-      coinsAfter: res.coinsAfter, nextShip: next, reason, previousHigh: res.previousHigh, topRank: res.topRank,
+      coinsAfter: res.coinsAfter, nextShip: next, reason, previousHigh: res.previousHigh, topRank: null,
+      verifying: hasCloudSession, flagged: false, inTop10: false, verifyError: null,
       finishedContracts: res.finishedContracts, contracts: saveStore.get().contracts,
     });
   }

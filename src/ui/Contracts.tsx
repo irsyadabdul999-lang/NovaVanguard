@@ -1,22 +1,52 @@
+import { useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import type { ActiveContract } from '../types';
-import { claimContract, pendingClaims, useSave } from '../game/Save';
+import { pendingClaims, useSave } from '../game/Save';
+import { claimContract as claimContractCloud } from '../lib/api';
+import { showFirebaseErrorToast } from '../lib/errors';
 import { game, pushToast } from '../game/instance';
 import { clampPct, CoinIcon, fmt, GameButton, ProgressBar } from './primitives';
 
-/** Tombol "Klaim": satu-satunya jalan hadiah kontrak / achievement masuk ke saldo. Dipakai tab Kontrak,
- *  blok Pause, modal Achievement, dan baris Ringkasan Progres. */
-export function ClaimButton({ reward, onClaim, label = 'Klaim', size = 'sm', className = '' }: {
-  reward: number; onClaim: () => number | null; /** teks sebelum jumlah koin */ label?: string; size?: 'sm' | 'md' | 'lg'; className?: string;
+export function ClaimButton({
+  reward,
+  onClaim,
+  label = 'Klaim',
+  size = 'sm',
+  className = '',
+}: {
+  reward: number;
+  onClaim: () => Promise<number | null> | number | null;
+  label?: string;
+  size?: 'sm' | 'md' | 'lg';
+  className?: string;
 }) {
-  const click = (): void => {
-    const paid = onClaim();
-    if (paid === null || paid === 0) return;
-    game.audio.playVictory();
-    pushToast(`+${fmt(paid)} koin diklaim.`, 'ok', 'Hadiah diklaim');
+  const [busy, setBusy] = useState(false);
+
+  const click = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const paid = await onClaim();
+      if (paid === null || paid === 0) return;
+      game.audio.playVictory();
+      pushToast(`+${fmt(paid)} koin diklaim.`, 'ok', 'Hadiah diklaim');
+    } catch (err) {
+      showFirebaseErrorToast(err, 'Gagal Klaim Hadiah');
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
-    <GameButton variant="cta-outline" size={size} className={className} onClick={click}>
-      <CoinIcon size={12} />{label} +{fmt(reward)}
+    <GameButton
+      variant="cta-outline"
+      size={size}
+      disabled={busy}
+      className={className}
+      onClick={() => void click()}
+    >
+      {busy ? <Loader2 size={12} className="animate-spin" /> : <CoinIcon size={12} />}
+      {busy ? 'Memproses...' : `${label} +${fmt(reward)}`}
     </GameButton>
   );
 }
@@ -28,9 +58,18 @@ function ContractRow({ c, last }: { c: ActiveContract; last: boolean }) {
       <div className="flex items-start justify-between gap-3">
         <span className="min-w-0 text-[13px] leading-snug text-fg">{c.title}</span>
         {done ? (
-          <ClaimButton reward={c.reward} onClaim={() => claimContract(c.uid)?.reward ?? null} className="shrink-0" />
+          <ClaimButton
+            reward={c.reward}
+            onClaim={async () => {
+              const res = await claimContractCloud(c.uid);
+              return res.reward;
+            }}
+            className="shrink-0"
+          />
         ) : (
-          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[13px] text-coin"><CoinIcon size={11} />+{fmt(c.reward)}</span>
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[13px] text-coin">
+            <CoinIcon size={11} />+{fmt(c.reward)}
+          </span>
         )}
       </div>
       {done ? (
@@ -51,8 +90,6 @@ function ContractRow({ c, last }: { c: ActiveContract; last: boolean }) {
   );
 }
 
-/** Daftar 3 kontrak aktif — dipakai tab Kontrak (Hangar), blok samping Pause, dan Debrief. Baris dipisah hairline.
- *  Kontrak yang targetnya tercapai menampilkan tombol [Klaim]; slotnya baru diganti kontrak baru setelah diklaim. */
 export function ContractsList({ className = '' }: { className?: string }) {
   const save = useSave();
   const list = save.contracts;

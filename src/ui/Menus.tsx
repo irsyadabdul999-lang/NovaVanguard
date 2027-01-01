@@ -9,7 +9,9 @@ import { BOSS_DEFS, bossKey, romanTier, WEAK_PER_TIER, attacksForTier, coinsFor,
 import { bossTierKnown, bossTiersKnown, codexKnown, codexProgress } from '../data/codex';
 import { getSector } from '../data/sectors';
 import { ACHIEVEMENTS, achievementPct, type AchievementDefWithCheck, type AchievementProgress } from '../data/achievements';
-import { claimAchievement, isClaimable, useSave, updateSettings, resetProgress, resetScanData, SCAN_REWARD } from '../game/Save';
+import { isClaimable, usePlayerDoc, useSave, updateSettings, SCAN_REWARD } from '../game/Save';
+import { claimAchievement as claimAchievementCloud, resetCodex } from '../lib/api';
+import { showFirebaseErrorToast } from '../lib/errors';
 import { game, pushToast } from '../game/instance';
 import { BUFF_KEYS, codexSubjectOf } from '../game/CodexGallery';
 import type { AchievementCategory, BuffCategory, GameSettings, Quality, TopRun } from '../types';
@@ -18,6 +20,7 @@ import { ACH_CAT, ACH_ICON, BuffGlyph, CAT_LABEL } from './icons';
 import { CodexThumb } from './CodexThumb';
 import { CodexModel } from './CodexModel';
 import { ClaimButton } from './Contracts';
+import { DeleteAccountModal, isAccountActionBlocked, warnAccountActionBlocked } from './AccountModals';
 
 // ── Pengaturan ──────────────────────────────────────────────────────────────
 function Row({ label, hint, children, compact }: { label: string; hint?: ReactNode; children: ReactNode; compact: boolean }) {
@@ -44,9 +47,9 @@ function Section({ title, children, className = '' }: { title: string; children:
 }
 
 /** Dua aksi destruktif SELALU pada baris terpisah (bukan dua tombol yang menempel), masing-masing dengan konfirmasi kedua. */
-function DestructiveRow({ title, desc, confirmLabel, tone, confirming, onAsk, onCancel, onConfirm }: {
+export function DestructiveRow({ title, desc, confirmLabel, tone, confirming, disabled = false, onAsk, onCancel, onConfirm }: {
   title: string; desc: string; confirmLabel: string; tone: 'coin' | 'danger';
-  confirming: boolean; onAsk: () => void; onCancel: () => void; onConfirm: () => void;
+  confirming: boolean; disabled?: boolean; onAsk: () => void; onCancel: () => void; onConfirm: () => void;
 }) {
   const toneCls = tone === 'coin' ? 'text-coin border-coin/50 hover:bg-coin/10 hover:text-coin' : 'text-danger border-danger/60 hover:bg-danger/10 hover:text-danger';
   return (
@@ -58,11 +61,11 @@ function DestructiveRow({ title, desc, confirmLabel, tone, confirming, onAsk, on
       {confirming ? (
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <span className="font-ui text-[12px] text-fg-2">Yakin?</span>
-          <GameButton variant="outline" size="sm" className={toneCls} onClick={onConfirm}>{confirmLabel}</GameButton>
-          <GameButton variant="quiet" size="sm" upper={false} onClick={onCancel}>Batal</GameButton>
+          <GameButton variant="outline" size="sm" disabled={disabled} className={toneCls} onClick={onConfirm}>{confirmLabel}</GameButton>
+          <GameButton variant="quiet" size="sm" disabled={disabled} upper={false} onClick={onCancel}>Batal</GameButton>
         </div>
       ) : (
-        <GameButton variant="outline" size="sm" className={`shrink-0 self-start sm:self-auto ${toneCls}`} onClick={onAsk}>
+        <GameButton variant="outline" size="sm" disabled={disabled} className={`shrink-0 self-start sm:self-auto ${toneCls}`} onClick={onAsk}>
           {tone === 'coin' ? 'Reset' : 'Hapus'}
         </GameButton>
       )}
@@ -70,11 +73,22 @@ function DestructiveRow({ title, desc, confirmLabel, tone, confirming, onAsk, on
   );
 }
 
-export function SettingsPanel({ compact = false }: { compact?: boolean }) {
+export function SettingsPanel({ compact = false, onAccountDeleted, onDeleteModalChange }: {
+  compact?: boolean;
+  onAccountDeleted?: () => void;
+  onDeleteModalChange?: (open: boolean) => void;
+}) {
   const save = useSave();
+  const playerDoc = usePlayerDoc();
   const s = save.settings;
-  const [confirmReset, setConfirmReset] = useState(false);
   const [confirmScanReset, setConfirmScanReset] = useState(false);
+  const [busyCodex, setBusyCodex] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const setDeleteModalOpen = (next: boolean): void => {
+    setDeleteOpen(next);
+    onDeleteModalChange?.(next);
+  };
+  useEffect(() => () => { onDeleteModalChange?.(false); }, [onDeleteModalChange]);
   const set = (patch: Partial<GameSettings>): void => updateSettings(patch);
   return (
     <div className={compact ? '' : 'space-y-7'}>
@@ -125,36 +139,80 @@ export function SettingsPanel({ compact = false }: { compact?: boolean }) {
       <Section title="Data Save" className="border-t border-line-strong pt-6">
         <p className="mb-4 flex items-start gap-2 text-[12px] leading-snug text-fg-2">
           <AlertTriangle size={14} className="mt-0.5 shrink-0 text-coin" />
-          Tindakan di seksi ini mengubah save secara permanen.
+          Tindakan di seksi ini mengubah data akun di server secara permanen. Preferensi audio & grafis tetap tersimpan.
         </p>
         <div className="border-b border-hairline pb-5">
           <DestructiveRow
             title="Reset Data Scan / Codex"
-            desc="Hanya mengulang pengenalan rintangan & Codex; koin & kapal tetap aman."
-            confirmLabel="Ya, reset" tone="coin" confirming={confirmScanReset}
+            desc="Hanya mengulang pengenalan rintangan & Codex; koin, kapal, dan skor tetap aman."
+            confirmLabel={busyCodex ? 'Mereset...' : 'Ya, reset'} tone="coin" confirming={confirmScanReset}
+            disabled={busyCodex || deleteOpen}
             onAsk={() => { game.audio.playUiClick(); setConfirmScanReset(true); }} onCancel={() => setConfirmScanReset(false)}
-            onConfirm={() => { resetScanData(); game.resetIntroCooldown(); setConfirmScanReset(false); pushToast('Data scan / Codex direset.', 'ok'); }}
+            onConfirm={() => {
+              if (busyCodex || deleteOpen) return;
+              setBusyCodex(true);
+              void resetCodex()
+                .then(() => {
+                  game.resetIntroCooldown();
+                  setConfirmScanReset(false);
+                  pushToast('Data scan / Codex direset di server.', 'ok');
+                })
+                .catch((err) => showFirebaseErrorToast(err, 'Gagal Reset Codex'))
+                .finally(() => setBusyCodex(false));
+            }}
           />
         </div>
         <div className="pt-5">
-          <DestructiveRow
-            title="Hapus Seluruh Progres"
-            desc="Menghapus koin, kapal, rekor, dan semua save."
-            confirmLabel="Ya, hapus" tone="danger" confirming={confirmReset}
-            onAsk={() => { game.audio.playUiClick(); setConfirmReset(true); }} onCancel={() => setConfirmReset(false)}
-            onConfirm={() => { resetProgress(); setConfirmReset(false); updateSettings({}); pushToast('Seluruh progres dihapus.', 'ok'); }}
-          />
+          {compact ? (
+            <div className="flex flex-col gap-1">
+              <div className="font-ui text-[14px] font-medium text-fg-2">Hapus Akun Permanen</div>
+              <div className="text-[12px] leading-snug text-fg-3">
+                Kelola keluar, ganti akun, dan hapus akun permanen hanya tersedia di Hangar.
+              </div>
+            </div>
+          ) : (
+            <DestructiveRow
+              title="Hapus Akun Permanen"
+              desc="Menghapus profil pilot, callsign, peringkat Leaderboard, dan seluruh progres cloud."
+              confirmLabel="Hapus" tone="danger" confirming={false}
+              disabled={busyCodex || deleteOpen || !playerDoc}
+              onAsk={() => {
+                if (isAccountActionBlocked()) {
+                  warnAccountActionBlocked();
+                  return;
+                }
+                game.audio.playUiClick();
+                setDeleteModalOpen(true);
+              }}
+              onCancel={() => {}}
+              onConfirm={() => {}}
+            />
+          )}
         </div>
       </Section>
+
+      {!compact && playerDoc && (
+        <DeleteAccountModal
+          open={deleteOpen}
+          accountType={playerDoc.accountType}
+          callsign={playerDoc.displayName}
+          onClose={() => setDeleteModalOpen(false)}
+          onDeleted={onAccountDeleted}
+        />
+      )}
     </div>
   );
 }
 
-export function SettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SettingsModal({ open, onClose, onAccountDeleted }: { open: boolean; onClose: () => void; onAccountDeleted?: () => void }) {
+  const [childOpen, setChildOpen] = useState(false);
+  const safeClose = (): void => { if (!childOpen) onClose(); };
   return (
-    <Modal open={open} onClose={onClose} labelledBy="settings-title" width="max-w-xl">
-      <ModalHeader id="settings-title" title="Pengaturan" onClose={onClose} />
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-5"><SettingsPanel /></div>
+    <Modal open={open} onClose={safeClose} labelledBy="settings-title" width="max-w-xl">
+      <ModalHeader id="settings-title" title="Pengaturan" onClose={safeClose} />
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-5">
+        <SettingsPanel onAccountDeleted={onAccountDeleted} onDeleteModalChange={setChildOpen} />
+      </div>
     </Modal>
   );
 }
@@ -169,9 +227,6 @@ export function AchievementsModal({ open, onClose }: { open: boolean; onClose: (
   const [cat, setCat] = useState<'all' | AchievementCategory>('all');
   useEffect(() => { if (open) { setFilter('all'); setCat('all'); } }, [open]);
   const list = ACHIEVEMENTS.filter((a) => (cat === 'all' || a.category === cat) && (filter === 'all' || (filter === 'done') === owned.includes(a.id)));
-  // hadiah tidak lagi dibayar otomatis: achievement yang terbuka tapi belum diklaim menunggu tombol [Klaim]
-  const waiting = ACHIEVEMENTS.filter((a) => isClaimable(save, a.id));
-  const waitingCoins = waiting.reduce((sum, a) => sum + a.reward, 0);
   const earned = owned.filter((id) => !isClaimable(save, id)).reduce((sum, id) => sum + (ACHIEVEMENTS.find((a) => a.id === id)?.reward ?? 0), 0);
   return (
     <Modal open={open} onClose={onClose} labelledBy="ach-title" width="max-w-3xl">
@@ -234,7 +289,14 @@ function AchievementRow({ a, done, claimed }: { a: AchievementDefWithCheck; done
           <div className="text-[12px] leading-snug text-fg-3">{a.desc}</div>
         </div>
         {done && !claimed ? (
-          <ClaimButton reward={a.reward} onClaim={() => claimAchievement(a.id)} className="shrink-0" />
+          <ClaimButton
+            reward={a.reward}
+            onClaim={async () => {
+              const res = await claimAchievementCloud(a.id);
+              return res.reward;
+            }}
+            className="shrink-0"
+          />
         ) : (
           <span className={`inline-flex shrink-0 items-center gap-1.5 font-mono text-[13px] ${claimed ? 'text-fg-3' : 'text-coin'}`} title={claimed ? 'Sudah diklaim' : undefined}><CoinIcon size={11} />+{fmt(a.reward)}</span>
         )}

@@ -16,7 +16,8 @@ firebase-debug.log
 firestore-debug.log
 ui-debug.log
 
-# IDE
+# IDE & AI Studio
+.aistudio/
 .vscode/
 .idea/
 *.swp

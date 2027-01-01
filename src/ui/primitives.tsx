@@ -217,10 +217,16 @@ export function ProgressBar({ pct, color = 'var(--accent-primary)', className = 
 /** emblem compass NOVA VANGUARD */
 export function Emblem({ size = 24, className = '' }: { size?: number; className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} className={className} fill="none" stroke="currentColor" strokeWidth={1.4} aria-hidden="true">
-      <circle cx="12" cy="12" r="9.2" strokeOpacity={0.45} />
-      <path d="M12 3.5 L13.9 10.1 L20.5 12 L13.9 13.9 L12 20.5 L10.1 13.9 L3.5 12 L10.1 10.1 Z" fill="currentColor" stroke="none" />
-    </svg>
+    <img
+      src="/assets/logo/nova-vanguard-hangar-128_d59723d7.webp"
+      alt=""
+      width={size}
+      height={size}
+      draggable={false}
+      decoding="async"
+      aria-hidden="true"
+      className={`inline-block shrink-0 select-none object-contain ${className}`}
+    />
   );
 }
 

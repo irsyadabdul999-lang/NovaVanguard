@@ -25,6 +25,12 @@ export function validateAuth(context: CallableContext): string {
       'User must be authenticated to perform this action'
     );
   }
+  if (process.env.ENFORCE_APP_CHECK === 'true' && !context.app) {
+    throw new HttpsError(
+      'failed-precondition',
+      'App Check verification required'
+    );
+  }
   return context.auth.uid;
 }
 
@@ -32,12 +38,6 @@ export function validateAuth(context: CallableContext): string {
  * Check rate limit for a specific action by a user
  * Rate limits are stored in Firestore at rate_limits/{uid} with action -> timestamps array
  * Old timestamps outside the window are automatically pruned
- * 
- * @param uid - User ID to check rate limit for
- * @param action - Action identifier (e.g., 'rename_callsign', 'purchase_ship')
- * @param limit - Maximum number of actions allowed in the time window
- * @param windowMinutes - Time window in minutes
- * @throws HttpsError if rate limit is exceeded
  */
 export async function checkRateLimit(
   uid: string,
@@ -47,15 +47,15 @@ export async function checkRateLimit(
 ): Promise<void> {
   const db = admin.firestore();
   const rateLimitRef = db.collection('rate_limits').doc(uid);
-  
+
   const now = Date.now();
   const windowMs = windowMinutes * 60 * 1000;
   const cutoffTime = now - windowMs;
-  
+
   try {
     await db.runTransaction(async (transaction) => {
       const doc = await transaction.get(rateLimitRef);
-      
+
       let timestamps: number[] = [];
       if (doc.exists) {
         const data = doc.data();
@@ -63,26 +63,22 @@ export async function checkRateLimit(
           timestamps = data[action];
         }
       }
-      
-      // Prune old timestamps outside the window
+
       const validTimestamps = timestamps.filter((ts) => ts > cutoffTime);
-      
-      // Check if rate limit is exceeded
+
       if (validTimestamps.length >= limit) {
         const oldestTimestamp = Math.min(...validTimestamps);
         const resetTimeMs = oldestTimestamp + windowMs - now;
         const resetMinutes = Math.ceil(resetTimeMs / 60000);
-        
+
         throw new HttpsError(
           'resource-exhausted',
           `Rate limit exceeded for ${action}. Try again in ${resetMinutes} minute(s).`
         );
       }
-      
-      // Add current timestamp
+
       validTimestamps.push(now);
-      
-      // Update document
+
       transaction.set(
         rateLimitRef,
         {[action]: validTimestamps},
@@ -90,33 +86,27 @@ export async function checkRateLimit(
       );
     });
   } catch (error) {
-    // Re-throw HttpsError for rate limit exceeded
     if (error instanceof HttpsError) {
       throw error;
     }
-    // Log and throw for other errors
     console.error('Rate limit check failed:', error);
-    throw new HttpsError(
-      'internal',
-      'Failed to check rate limit'
-    );
+    throw new HttpsError('internal', 'Failed to check rate limit');
   }
 }
 
 /**
  * Generate a random guest username
- * Format: "guest_" + 6 random uppercase alphanumeric characters
- * @returns Generated guest username (e.g., "guest_A3B9K2")
+ * Format: "guest_" + 6 random lowercase alphanumeric characters
  */
 export function generateGuestUsername(): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
   let randomPart = '';
-  
+
   for (let i = 0; i < 6; i++) {
     const randomIndex = Math.floor(Math.random() * chars.length);
     randomPart += chars[randomIndex];
   }
-  
+
   return `guest_${randomPart}`;
 }
 

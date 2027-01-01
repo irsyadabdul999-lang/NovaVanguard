@@ -1,52 +1,74 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Award, Check, ChevronRight, Hand, History, Lock, BookOpen, Mouse, Settings, Trophy } from 'lucide-react';
+import { Award, BookOpen, Check, ChevronRight, Hand, Loader2, Lock, Mouse, Save, Settings, Trophy } from 'lucide-react';
 import { SHIPS, getShip } from '../data/ships';
 import type { ShipColorsTuple, ShipDef, ShipId } from '../types';
-import { pendingClaims, saveStore, setShipColors, unlockShip, useSave } from '../game/Save';
+import { pendingClaims, setShipColors as setLocalShipColors, usePlayerDoc, useSave } from '../game/Save';
+import { purchaseShip, saveShipColors as saveShipColorsCloud, selectShip as selectShipCloud } from '../lib/api';
+import { showFirebaseErrorToast } from '../lib/errors';
 import { game, pushToast } from '../game/instance';
 import { codexThumbs, shipThumbKey } from '../game/CodexGallery';
 import { CodexThumb } from './CodexThumb';
-import { Brand, CoinIcon, fmt, GameButton, StageFrame, Tabs } from './primitives';
-import { AchievementsModal, CodexModal, SettingsModal, TopRunsModal } from './Menus';
+import { Brand, CoinIcon, fmt, GameButton, IconButton, StageFrame, Tabs } from './primitives';
+import { AchievementsModal, CodexModal, SettingsModal } from './Menus';
 import { ContractsList } from './Contracts';
 import { Schematic, type SchematicKind } from './Schematics';
+import { LeaderboardModal } from './Leaderboard';
+import { ProfileModal } from './Profile';
+import { PilotAvatar } from './PilotAvatar';
 
 const ZONE_LABEL = ['Bodi Utama', 'Aksen / Sayap', 'Glow Mesin & Laser'];
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 type PanelTab = 'spec' | 'paint' | 'contracts';
-type ModalId = 'settings' | 'ach' | 'codex' | 'history';
+type ModalId = 'settings' | 'ach' | 'codex' | 'leaderboard' | 'profile';
 
-const NAV: { id: ModalId; label: string; icon: typeof Settings }[] = [
+const MAIN_NAV: { id: 'leaderboard' | 'ach' | 'codex'; label: string; icon: typeof Settings }[] = [
+  { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
   { id: 'ach', label: 'Achievement', icon: Award },
-  { id: 'history', label: 'Riwayat', icon: History },
   { id: 'codex', label: 'Katalog', icon: BookOpen },
-  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-// ── header ───────────────────────────────────────────────────────────────────
 function CoinValue({ coins }: { coins: number }) {
   return (
-    <span className="inline-flex items-center gap-2 font-mono text-[15px] text-fg" title="Saldo koin">
+    <span className="inline-flex items-center gap-2 font-mono text-[15px] text-fg tabular-nums" title="Saldo koin">
       <CoinIcon size={14} /><span className="text-coin">{fmt(coins)}</span>
     </span>
   );
 }
 function RecordValue({ score }: { score: number }) {
   return (
-    <span className="inline-flex items-center gap-2 font-mono text-[15px] text-fg" title="Rekor tertinggi">
+    <span className="inline-flex items-center gap-2 font-mono text-[15px] text-fg tabular-nums" title="Rekor tertinggi">
       <Trophy size={15} className="text-coin" />{fmt(score)}
     </span>
   );
 }
 
-/** Top bar tipis 1 baris (≥ lg): emblem + nama, lalu koin, rekor, sektor, dan 4 tombol navigasi sejajar. */
+function ProfilePill({ onClick }: { onClick: () => void }) {
+  const playerDoc = usePlayerDoc();
+  const isGoogle = playerDoc?.accountType === 'google';
+  return (
+    <button
+      type="button"
+      onClick={() => { game.audio.playUiClick(); onClick(); }}
+      title="Profil Pilot & Akun"
+      className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-[2px] border border-hairline bg-elevated/60 pl-1.5 pr-2.5 font-ui text-[13px] font-medium text-fg transition-colors duration-150 ease-telemetry hover:border-line-strong hover:bg-elevated"
+    >
+      <PilotAvatar avatarId={playerDoc?.avatarId ?? 'alpha'} size={24} className="shrink-0" />
+      <span className="max-w-[110px] truncate font-mono text-[12px]">{playerDoc?.displayName ?? 'Pilot'}</span>
+      <span
+        className={`h-1.5 w-1.5 shrink-0 rounded-full ${isGoogle ? 'bg-permanent' : 'bg-coin'}`}
+        title={isGoogle ? 'Akun Google' : 'Akun Guest'}
+      />
+    </button>
+  );
+}
+
 function DesktopHeader({ onOpen }: { onOpen: (m: ModalId) => void }) {
   const save = useSave();
   const waitingAch = pendingClaims(save).achievements.length;
   return (
     <header className="pointer-events-auto hidden h-14 shrink-0 items-center justify-between gap-4 border-b border-hairline bg-surface pl-4 pr-3 lg:flex">
       <Brand subtitle="3D Endless Space Shooter · Hangar" />
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-3.5">
         <CoinValue coins={save.coins} />
         <RecordValue score={save.highScore} />
         <span className="hidden items-center gap-1.5 font-mono text-[13px] text-fg-2 xl:inline-flex" title="Sektor terbaik">
@@ -54,55 +76,86 @@ function DesktopHeader({ onOpen }: { onOpen: (m: ModalId) => void }) {
         </span>
         <span className="h-6 w-px bg-hairline" />
         <nav className="flex items-center gap-1.5">
-          {NAV.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" onClick={() => { game.audio.playUiClick(); onOpen(id); }}
+          {MAIN_NAV.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => { game.audio.playUiClick(); onOpen(id); }}
               className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-[2px] border border-hairline px-3 font-ui text-[13px] font-medium text-fg-2 transition-colors duration-150 ease-telemetry hover:border-line-strong hover:bg-elevated hover:text-fg active:bg-elevated"
-            ><Icon size={15} />{label}{id === 'ach' && waitingAch > 0 && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-coin" title={`${waitingAch} hadiah siap diklaim`} />}</button>
+            >
+              <Icon size={15} />
+              {label}
+              {id === 'ach' && waitingAch > 0 && (
+                <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-coin" title={`${waitingAch} hadiah siap diklaim`} />
+              )}
+            </button>
           ))}
         </nav>
+        <span className="h-6 w-px bg-hairline" />
+        <div className="flex items-center gap-1.5">
+          <IconButton label="Pengaturan" size={36} onClick={() => onOpen('settings')}>
+            <Settings size={16} />
+          </IconButton>
+          <ProfilePill onClick={() => onOpen('profile')} />
+        </div>
       </div>
     </header>
   );
 }
 
-/** Header mobile/tablet (< lg): baris 1 brand + koin/rekor, baris 2 navigasi 4 tombol (target sentuh ≥ 44px). */
 function MobileHeader({ onOpen }: { onOpen: (m: ModalId) => void }) {
   const save = useSave();
   const waitingAch = pendingClaims(save).achievements.length;
   return (
     <header className="pointer-events-auto shrink-0 border-b border-hairline bg-surface lg:hidden">
-      <div className="flex h-12 items-center justify-between pl-3 pr-3">
+      <div className="flex h-12 items-center justify-between gap-2 pl-3 pr-2">
         <Brand compact />
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2.5">
           <CoinValue coins={save.coins} />
-          <span className="hidden items-center sm:inline-flex"><RecordValue score={save.highScore} /></span>
+          <ProfilePill onClick={() => onOpen('profile')} />
         </div>
       </div>
       <nav className="grid grid-cols-4 border-t border-hairline">
-        {NAV.map(({ id, label, icon: Icon }) => (
-          <button key={id} type="button" onClick={() => { game.audio.playUiClick(); onOpen(id); }}
-            className="flex h-11 cursor-pointer items-center justify-center gap-2 font-ui text-[12px] font-medium text-fg-2 transition-colors active:bg-elevated"
-          ><Icon size={16} className="hidden shrink-0 sm:block" /><span>{label}</span>{id === 'ach' && waitingAch > 0 && <span className="h-1.5 w-1.5 rounded-full bg-coin" title={`${waitingAch} hadiah siap diklaim`} />}</button>
+        {MAIN_NAV.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => { game.audio.playUiClick(); onOpen(id); }}
+            className="flex h-11 cursor-pointer items-center justify-center gap-1.5 font-ui text-[12px] font-medium text-fg-2 transition-colors active:bg-elevated"
+          >
+            <Icon size={15} className="hidden shrink-0 sm:block" />
+            <span>{label}</span>
+            {id === 'ach' && waitingAch > 0 && <span className="h-1.5 w-1.5 rounded-full bg-coin" />}
+          </button>
         ))}
+        <button
+          type="button"
+          onClick={() => { game.audio.playUiClick(); onOpen('settings'); }}
+          className="flex h-11 cursor-pointer items-center justify-center gap-1.5 font-ui text-[12px] font-medium text-fg-2 transition-colors active:bg-elevated"
+        >
+          <Settings size={15} className="hidden shrink-0 sm:block" />
+          <span>Settings</span>
+        </button>
       </nav>
     </header>
   );
 }
 
-// ── Armada ──────────────────────────────────────────────────────────────────
-/** Foto kapal di daftar Armada: snapshot model 3D yang sama dengan Katalog — kapal yang sudah dibeli tampil
- *  dengan warna cat pemain, yang belum sebagai hologram (material kapal terkunci di Hangar). */
 function ShipThumb({ s, owned, colors, size }: { s: ShipDef; owned: boolean; colors: ShipColorsTuple; size: number }) {
   return (
     <CodexThumb
-      id={owned ? shipThumbKey(s.id, colors) : shipThumbKey(s.id)} holo={!owned} size={size}
+      id={owned ? shipThumbKey(s.id, colors) : shipThumbKey(s.id)}
+      holo={!owned}
+      size={size}
       className="rounded-[2px] border border-hairline bg-canvas/70"
       fallback={<span className="font-mono text-[9px] tracking-[0.06em] text-fg-3">{s.code}</span>}
     />
   );
 }
 
-function ArmadaRow({ s, index, owned, active, onClick, compact, colors }: { s: ShipDef; index: number; owned: boolean; active: boolean; onClick: () => void; compact?: boolean; colors: ShipColorsTuple }) {
+function ArmadaRow({ s, index, owned, active, onClick, compact, colors }: {
+  s: ShipDef; index: number; owned: boolean; active: boolean; onClick: () => void; compact?: boolean; colors: ShipColorsTuple;
+}) {
   return (
     <button
       type="button" onClick={onClick} aria-current={active ? 'true' : undefined}
@@ -123,7 +176,6 @@ function ArmadaRow({ s, index, owned, active, onClick, compact, colors }: { s: S
   );
 }
 
-// ── panel kanan: isi tab ────────────────────────────────────────────────────
 function StatRow({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex items-center gap-3">
@@ -136,9 +188,6 @@ function StatRow({ label, value }: { label: string; value: number }) {
   );
 }
 
-/** satu baris Spek: gambar skema 2D persegi (prosedural) di kiri, label + deskripsi di kolom sampingnya — teks
- *  SELALU sejajar dengan gambar dan turun ke bawah di sampingnya, tidak pernah melanjutkan baris di bawah gambar.
- *  Diukur 96px = modul skill HUD, jadi gambar skill digambar sekali dan dipakai di dua tempat. */
 function SpecEntry({ label, name, desc, kind, id }: { label: string; name: string; desc: string; kind: SchematicKind; id: string }) {
   return (
     <div className="flex items-start gap-2.5">
@@ -181,9 +230,28 @@ function Swatch({ color, className = '' }: { color: string; className?: string }
   return <span className={`inline-block shrink-0 rounded-[2px] border border-line-strong ${className}`} style={{ background: color }} />;
 }
 
-function PaintBody({ def, colors, hexText, setHexText, setColor, onPreset, onReset }: {
-  def: ShipDef; colors: ShipColorsTuple; hexText: string[]; setHexText: (f: (h: string[]) => string[]) => void;
-  setColor: (i: number, v: string) => void; onPreset: (p: ShipColorsTuple) => void; onReset: () => void;
+function PaintBody({
+  def,
+  colors,
+  hexText,
+  dirty,
+  savingColors,
+  setHexText,
+  setColor,
+  onPreset,
+  onReset,
+  onSaveColors,
+}: {
+  def: ShipDef;
+  colors: ShipColorsTuple;
+  hexText: string[];
+  dirty: boolean;
+  savingColors: boolean;
+  setHexText: (f: (h: string[]) => string[]) => void;
+  setColor: (i: number, v: string) => void;
+  onPreset: (p: ShipColorsTuple) => void;
+  onReset: () => void;
+  onSaveColors: () => void;
 }) {
   return (
     <>
@@ -196,27 +264,46 @@ function PaintBody({ def, colors, hexText, setHexText, setColor, onPreset, onRes
             </label>
             <input
               type="text" value={hexText[i]} maxLength={7} spellCheck={false} aria-label={`${label} (hex)`}
-              onChange={(e) => { const v = e.target.value; setHexText((h) => { const n = [...h]; n[i] = v; return n; }); if (HEX_RE.test(v)) setColor(i, v); }}
+              onChange={(e) => {
+                const v = e.target.value;
+                setHexText((h) => { const n = [...h]; n[i] = v; return n; });
+                if (HEX_RE.test(v)) setColor(i, v);
+              }}
               onBlur={() => setHexText((h) => { const n = [...h]; n[i] = colors[i]; return n; })}
               className="h-9 w-[96px] rounded-[2px] border border-hairline bg-elevated px-2 font-mono text-[12px] uppercase text-fg outline-none transition-colors focus:border-line-strong"
             />
           </div>
         ))}
       </div>
-      {/* label di barisnya sendiri; ketiga preset (Set 1–3) rapi di baris berikutnya — tidak ada lagi yang sebaris dengan tulisan "Preset Palet" */}
       <div className="mt-5">
         <div className="text-[12px] text-fg-3">Preset Palet</div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-        {def.presets.map((p, idx) => (
-          <button key={idx} type="button" onClick={() => onPreset(p)} title={`Preset ${idx + 1}`} aria-label={`Preset ${idx + 1}`}
-            className="flex h-9 cursor-pointer items-center gap-[3px] rounded-[2px] border border-hairline px-1.5 transition-colors hover:border-line-strong hover:bg-elevated"
-          >{p.map((c, j) => <Swatch key={j} color={c} className="h-5 w-5" />)}</button>
-        ))}
+          {def.presets.map((p, idx) => (
+            <button key={idx} type="button" onClick={() => onPreset(p)} title={`Preset ${idx + 1}`} aria-label={`Preset ${idx + 1}`}
+              className="flex h-9 cursor-pointer items-center gap-[3px] rounded-[2px] border border-hairline px-1.5 transition-colors hover:border-line-strong hover:bg-elevated"
+            >{p.map((c, j) => <Swatch key={j} color={c} className="h-5 w-5" />)}</button>
+          ))}
         </div>
       </div>
-      <button type="button" onClick={onReset} className="mt-3 inline-flex h-9 cursor-pointer items-center rounded-[2px] px-2 font-ui text-[13px] font-medium text-fg-2 transition-colors hover:bg-elevated hover:text-fg active:bg-elevated">
-        Reset Warna
-      </button>
+      <div className="mt-4 flex items-center gap-2">
+        <GameButton
+          variant="outline"
+          size="sm"
+          disabled={!dirty || savingColors}
+          onClick={onSaveColors}
+          icon={savingColors ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+        >
+          {savingColors ? 'Menyimpan...' : dirty ? 'Simpan Warna' : 'Tersimpan'}
+        </GameButton>
+        <button
+          type="button"
+          disabled={savingColors}
+          onClick={onReset}
+          className="inline-flex h-9 cursor-pointer items-center rounded-[2px] px-2 font-ui text-[13px] font-medium text-fg-2 transition-colors hover:bg-elevated hover:text-fg active:bg-elevated disabled:opacity-50"
+        >
+          Reset Warna
+        </button>
+      </div>
     </>
   );
 }
@@ -234,8 +321,9 @@ function PaintLocked({ def }: { def: ShipDef }) {
   );
 }
 
-/** angka kecil di tab Kontrak: jumlah kontrak yang hadiahnya siap diklaim (disorot koin) — bila tidak ada, jumlah slot aktif */
-function PanelTabs({ tab, onChange, claimable, total, className = '' }: { tab: PanelTab; onChange: (t: PanelTab) => void; claimable: number; total: number; className?: string }) {
+function PanelTabs({ tab, onChange, claimable, total, className = '' }: {
+  tab: PanelTab; onChange: (t: PanelTab) => void; claimable: number; total: number; className?: string;
+}) {
   return (
     <Tabs<PanelTab>
       value={tab} onChange={onChange} className={`shrink-0 ${className}`}
@@ -252,13 +340,33 @@ function PanelTabs({ tab, onChange, claimable, total, className = '' }: { tab: P
   );
 }
 
-// ── Hangar ──────────────────────────────────────────────────────────────────
-export function Hangar({ onLaunch, initialShip = null }: { onLaunch: (id: ShipId, colors: ShipColorsTuple) => void; initialShip?: ShipId | null }) {
+export function Hangar({
+  onLaunch,
+  initialShip = null,
+  launching = false,
+  onLinkGoogle,
+  onSignOut,
+  onAccountDeleted,
+}: {
+  onLaunch: (id: ShipId, colors: ShipColorsTuple) => void;
+  initialShip?: ShipId | null;
+  launching?: boolean;
+  onLinkGoogle?: () => void;
+  onSignOut?: () => Promise<void> | void;
+  onAccountDeleted?: () => void;
+}) {
   const save = useSave();
-  const [selected, setSelected] = useState<ShipId>(() => initialShip ?? (save.unlocked.includes(save.selectedShip) ? save.selectedShip : 'vanguard'));
+  const playerDoc = usePlayerDoc();
+  const [selected, setSelected] = useState<ShipId>(() =>
+    initialShip ?? (save.unlocked.includes(save.selectedShip) ? save.selectedShip : 'vanguard'),
+  );
   const [modal, setModal] = useState<ModalId | null>(null);
+  const [publicProfileUid, setPublicProfileUid] = useState<string | null>(null);
   const [tab, setTab] = useState<PanelTab>('spec');
   const [hexText, setHexText] = useState<string[]>(['', '', '']);
+  const [buying, setBuying] = useState(false);
+  const [savingColors, setSavingColors] = useState(false);
+  const [colorDirty, setColorDirty] = useState(false);
 
   const def = getShip(selected);
   const locked = !save.unlocked.includes(selected);
@@ -266,14 +374,11 @@ export function Hangar({ onLaunch, initialShip = null }: { onLaunch: (id: ShipId
 
   useEffect(() => {
     game.setHangarShip(selected, colors, locked);
-    saveStore.update((d) => { if (d.unlocked.includes(selected)) d.selectedShip = selected; });
     setHexText([...colors]);
+    setColorDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, locked]);
 
-  // Photograph every hazard / boss (the pictures also serve the Katalog) and every buff in the
-  // background, one small frame at a time, so the Katalog is illustrated before it is ever opened.
-  // Started a moment after the Hangar settles so the intro never stutters on weaker devices.
   useEffect(() => {
     codexThumbs.bind({ obstacles: game.obstacles, pickups: game.pickups });
     const t = window.setTimeout(() => codexThumbs.warm(), 1500);
@@ -284,29 +389,65 @@ export function Hangar({ onLaunch, initialShip = null }: { onLaunch: (id: ShipId
     if (!HEX_RE.test(v)) return;
     const c: ShipColorsTuple = [...colors] as ShipColorsTuple;
     c[i] = v.toLowerCase();
-    setShipColors(selected, c);
+    setLocalShipColors(selected, c);
     game.setHangarColors(c);
     setHexText((h) => { const n = [...h]; n[i] = c[i]; return n; });
+    setColorDirty(true);
   };
+
   const applyColors = (p: ShipColorsTuple): void => {
-    setShipColors(selected, p);
+    setLocalShipColors(selected, p);
     game.setHangarColors(p);
     setHexText([...p]);
+    setColorDirty(true);
     game.audio.playUiClick();
   };
-  const pick = (id: ShipId): void => { game.audio.playUiClick(); setSelected(id); setTab('spec'); };
 
-  const buy = (): void => {
-    if (unlockShip(selected, def.price)) {
+  const persistColors = async (): Promise<void> => {
+    if (locked || savingColors) return;
+    setSavingColors(true);
+    try {
+      await saveShipColorsCloud(selected, colors);
+      setColorDirty(false);
+      pushToast(`Skema warna ${def.name} disimpan.`, 'ok', 'Cat Tersimpan');
+    } catch (err) {
+      showFirebaseErrorToast(err, 'Gagal Simpan Warna');
+    } finally {
+      setSavingColors(false);
+    }
+  };
+
+  const pick = (id: ShipId): void => {
+    game.audio.playUiClick();
+    setSelected(id);
+    setTab('spec');
+    if (save.unlocked.includes(id) && playerDoc?.selectedShipId !== id) {
+      void selectShipCloud(id).catch((err) => showFirebaseErrorToast(err, 'Gagal Pilih Pesawat'));
+    }
+  };
+
+  const buy = async (): Promise<void> => {
+    if (buying || !locked) return;
+    if (save.coins < def.price) {
+      game.audio.playUiClick();
+      pushToast(`Koin kurang ${fmt(def.price - save.coins)}. Mainkan misi untuk mengumpulkan.`, 'warn');
+      return;
+    }
+    setBuying(true);
+    try {
+      await purchaseShip(selected);
       game.setHangarLocked(false);
       game.audio.playVictory();
       pushToast(`${def.code} ${def.name} berhasil dibuka.`, 'ok', 'Pesawat baru');
-    } else {
-      game.audio.playUiClick();
-      pushToast(`Koin kurang ${fmt(def.price - save.coins)}. Mainkan misi untuk mengumpulkan.`, 'warn');
+    } catch (err) {
+      showFirebaseErrorToast(err, 'Gagal Membeli Pesawat');
+    } finally {
+      setBuying(false);
     }
   };
+
   const launch = (): void => {
+    if (launching) return;
     if (locked) { pushToast('Buka pesawat ini terlebih dahulu.', 'warn'); return; }
     game.audio.playUiClick();
     onLaunch(selected, colors);
@@ -314,8 +455,6 @@ export function Hangar({ onLaunch, initialShip = null }: { onLaunch: (id: ShipId
 
   const missing = Math.max(0, def.price - save.coins);
   const affordable = save.coins >= def.price;
-  // hadiah menunggu tombol [Klaim]: titik koin di navigasi Achievement & angka di tab Kontrak
-  const waitingAch = pendingClaims(save).achievements.length;
   const waitingContracts = save.contracts.filter((c) => c.done).length;
 
   const footer = (size: 'lg'): ReactNode => (
@@ -323,19 +462,57 @@ export function Hangar({ onLaunch, initialShip = null }: { onLaunch: (id: ShipId
       {locked && !affordable && (
         <div className="mb-2 flex items-center justify-between text-[12px] text-fg-2">
           <span>Kurang <span className="font-mono text-fg">{fmt(missing)}</span> koin</span>
-          <span className="font-mono">{fmt(save.coins)} / {fmt(def.price)}</span>
+          <span className="font-mono tabular-nums">{fmt(save.coins)} / {fmt(def.price)}</span>
         </div>
       )}
       {locked ? (
-        <GameButton variant="cta" size={size} full icon={<Lock size={16} />} onClick={buy} disabled={!affordable}>Beli · {fmt(def.price)}</GameButton>
+        <GameButton
+          variant="cta"
+          size={size}
+          full
+          icon={buying ? <Loader2 size={16} className="animate-spin" /> : <Lock size={16} />}
+          onClick={() => void buy()}
+          disabled={!affordable || buying}
+        >
+          {buying ? 'Memproses...' : `Beli · ${fmt(def.price)}`}
+        </GameButton>
       ) : (
-        <GameButton variant="cta" size={size} full onClick={launch}>Mulai Misi <ChevronRight size={16} /></GameButton>
+        <GameButton
+          variant="cta"
+          size={size}
+          full
+          disabled={launching}
+          onClick={launch}
+        >
+          {launching ? (
+            <span className="inline-flex items-center gap-2">
+              <Loader2 size={16} className="animate-spin" /> Menyiapkan Misi...
+            </span>
+          ) : (
+            <>Mulai Misi <ChevronRight size={16} /></>
+          )}
+        </GameButton>
       )}
     </>
   );
 
   const body: ReactNode = tab === 'spec' ? <SpecBody def={def} /> : tab === 'paint' ? (
-    locked ? <PaintLocked def={def} /> : <PaintBody def={def} colors={colors} hexText={hexText} setHexText={setHexText} setColor={setColor} onPreset={applyColors} onReset={() => applyColors(def.defaultColors)} />
+    locked ? (
+      <PaintLocked def={def} />
+    ) : (
+      <PaintBody
+        def={def}
+        colors={colors}
+        hexText={hexText}
+        dirty={colorDirty}
+        savingColors={savingColors}
+        setHexText={setHexText}
+        setColor={setColor}
+        onPreset={applyColors}
+        onReset={() => applyColors(def.defaultColors)}
+        onSaveColors={() => void persistColors()}
+      />
+    )
   ) : (
     <>
       <ContractsList />
@@ -350,12 +527,11 @@ export function Hangar({ onLaunch, initialShip = null }: { onLaunch: (id: ShipId
       <DesktopHeader onOpen={setModal} />
       <MobileHeader onOpen={setModal} />
 
-      {/* ── desktop (≥ lg): Armada | viewport 3D | panel 3 tab ── */}
       <div className="hidden min-h-0 flex-1 lg:flex">
         <aside className="pointer-events-auto flex w-[236px] shrink-0 flex-col border-r border-hairline bg-surface xl:w-[264px]">
           <div className="flex h-12 shrink-0 items-center justify-between border-b border-hairline px-4">
             <span className="font-display text-[13px] font-semibold uppercase tracking-[0.18em] text-fg-2">Armada</span>
-            <span className="font-mono text-[12px] text-fg-2">{save.unlocked.length} / {SHIPS.length}</span>
+            <span className="font-mono text-[12px] text-fg-2 tabular-nums">{save.unlocked.length} / {SHIPS.length}</span>
           </div>
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
             {SHIPS.map((s, i) => <ArmadaRow key={s.id} s={s} index={i} owned={save.unlocked.includes(s.id)} active={s.id === selected} onClick={() => select(s)} colors={save.colors[s.id]} />)}
@@ -371,13 +547,11 @@ export function Hangar({ onLaunch, initialShip = null }: { onLaunch: (id: ShipId
 
         <aside className="pointer-events-auto flex w-[304px] shrink-0 flex-col border-l border-hairline bg-surface xl:w-[320px]">
           <PanelTabs tab={tab} onChange={setTab} claimable={waitingContracts} total={save.contracts.length} className="border-b border-hairline px-4" />
-          {/* muat tanpa scroll pada desktop standar (≥ 1280×720); scroll hanya fallback di layar sangat pendek */}
           <div key={tab} className="scroll-thin animate-fade min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-3.5">{body}</div>
           <div className="shrink-0 border-t border-hairline px-4 py-4">{footer('lg')}</div>
         </aside>
       </div>
 
-      {/* ── mobile / tablet (< lg): strip Armada → viewport 3D → bottom sheet ber-tab ── */}
       <div className="flex min-h-0 flex-1 flex-col lg:hidden">
         <div className="pointer-events-auto shrink-0 border-b border-hairline bg-surface">
           <div className="scroll-thin flex items-center gap-2 overflow-x-auto px-3 py-2">
@@ -396,10 +570,33 @@ export function Hangar({ onLaunch, initialShip = null }: { onLaunch: (id: ShipId
         </div>
       </div>
 
-      <SettingsModal open={modal === 'settings'} onClose={() => setModal(null)} />
+      <SettingsModal open={modal === 'settings'} onClose={() => setModal(null)} onAccountDeleted={onAccountDeleted} />
       <AchievementsModal open={modal === 'ach'} onClose={() => setModal(null)} />
       <CodexModal open={modal === 'codex'} onClose={() => setModal(null)} />
-      <TopRunsModal open={modal === 'history'} onClose={() => setModal(null)} />
+      <LeaderboardModal
+        open={modal === 'leaderboard'}
+        onClose={() => setModal(null)}
+        onSelectPilot={(uid) => {
+          setModal(null);
+          setPublicProfileUid(uid);
+        }}
+      />
+      <ProfileModal
+        open={modal === 'profile'}
+        mode="private"
+        targetUid={playerDoc?.uid ?? null}
+        playerDoc={playerDoc}
+        onLinkGoogle={onLinkGoogle}
+        onSignOut={onSignOut}
+        onAccountDeleted={onAccountDeleted}
+        onClose={() => setModal(null)}
+      />
+      <ProfileModal
+        open={publicProfileUid !== null}
+        mode="public"
+        targetUid={publicProfileUid}
+        onClose={() => setPublicProfileUid(null)}
+      />
     </div>
   );
 }

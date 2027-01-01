@@ -1,148 +1,158 @@
-/**
- * Firebase Configuration Module
- * 
- * Initializes Firebase app with configuration from environment variables.
- * Sets up Auth, Firestore, Functions, and App Check services.
- * Connects to emulators when VITE_USE_EMULATOR is true.
- * 
- * Requirements: 14.1, 14.2, 14.10, 26.11, 26.12, 26.13
- */
-
 import { initializeApp, type FirebaseApp } from 'firebase/app';
-import { 
-  getAuth, 
-  connectAuthEmulator, 
+import {
+  getAuth,
   GoogleAuthProvider,
-  type Auth 
+  type Auth,
 } from 'firebase/auth';
-import { 
-  getFirestore, 
-  connectFirestoreEmulator,
-  type Firestore 
+import {
+  getFirestore,
+  initializeFirestore,
+  doc,
+  getDocFromServer,
+  type Firestore,
 } from 'firebase/firestore';
-import { 
-  getFunctions, 
-  connectFunctionsEmulator,
-  type Functions 
+import {
+  getFunctions,
+  type Functions,
 } from 'firebase/functions';
-import { 
-  initializeAppCheck, 
+import {
+  initializeAppCheck,
   ReCaptchaV3Provider,
-  type AppCheck 
+  type AppCheck,
 } from 'firebase/app-check';
+import appletConfig from '../../firebase-applet-config.json';
 
-// Firebase configuration from environment variables
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  apiKey: appletConfig.apiKey,
+  authDomain: appletConfig.authDomain,
+  projectId: appletConfig.projectId,
+  storageBucket: appletConfig.storageBucket,
+  messagingSenderId: appletConfig.messagingSenderId,
+  appId: appletConfig.appId,
 };
 
-// Validate required environment variables
-const requiredEnvVars = [
-  'VITE_FIREBASE_API_KEY',
-  'VITE_FIREBASE_AUTH_DOMAIN',
-  'VITE_FIREBASE_PROJECT_ID',
-  'VITE_FIREBASE_STORAGE_BUCKET',
-  'VITE_FIREBASE_MESSAGING_SENDER_ID',
-  'VITE_FIREBASE_APP_ID',
-] as const;
+export const FIRESTORE_DATABASE_ID: string =
+  appletConfig.firestoreDatabaseId || '(default)';
 
-for (const varName of requiredEnvVars) {
-  if (!import.meta.env[varName]) {
-    throw new Error(
-      `Missing required environment variable: ${varName}. ` +
-      `Please check your .env file and ensure all VITE_FIREBASE_* variables are set.`
+export const app: FirebaseApp = initializeApp(firebaseConfig);
+export const auth: Auth = getAuth(app);
+
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      { ignoreUndefinedProperties: true },
+      FIRESTORE_DATABASE_ID,
     );
+  } catch {
+    return getFirestore(app, FIRESTORE_DATABASE_ID);
   }
 }
 
-// Initialize Firebase app
-export const app: FirebaseApp = initializeApp(firebaseConfig);
-
-// Initialize Firebase services
-export const auth: Auth = getAuth(app);
-export const db: Firestore = getFirestore(app);
+export const db: Firestore = createFirestoreInstance();
 export const functions: Functions = getFunctions(app);
 
-// Configure Google Auth Provider
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({
-  prompt: 'select_account', // Force account selection every time
+  prompt: 'select_account',
 });
 
-// Initialize App Check
 let appCheck: AppCheck | undefined;
-
 try {
-  const useEmulator = import.meta.env.VITE_USE_EMULATOR === 'true';
-  
-  if (useEmulator) {
-    // Development: Use debug token for App Check bypass
-    const debugToken = import.meta.env.VITE_FIREBASE_APP_CHECK_DEBUG_TOKEN;
-    
-    if (debugToken) {
-      // Set debug token for local development
-      (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = debugToken;
-    }
-    
-    // In emulator mode, App Check is bypassed automatically
-    console.log('[Firebase] Running in emulator mode - App Check bypassed');
-  } else {
-    // Production: Use reCAPTCHA v3
-    const recaptchaSiteKey = import.meta.env.VITE_FIREBASE_APP_CHECK_RECAPTCHA_SITE_KEY;
-    
-    if (!recaptchaSiteKey) {
-      console.warn(
-        '[Firebase] VITE_FIREBASE_APP_CHECK_RECAPTCHA_SITE_KEY not set. ' +
-        'App Check will not be initialized. This is required for production.'
-      );
-    } else {
-      appCheck = initializeAppCheck(app, {
-        provider: new ReCaptchaV3Provider(recaptchaSiteKey),
-        isTokenAutoRefreshEnabled: true,
-      });
-      console.log('[Firebase] App Check initialized with reCAPTCHA v3');
-    }
+  const recaptchaSiteKey = appletConfig.recaptchaSiteKey?.trim();
+  if (recaptchaSiteKey) {
+    appCheck = initializeAppCheck(app, {
+      provider: new ReCaptchaV3Provider(recaptchaSiteKey),
+      isTokenAutoRefreshEnabled: true,
+    });
   }
-} catch (error) {
-  console.error('[Firebase] Error initializing App Check:', error);
+} catch (err) {
+  console.warn('[Firebase] App Check initialization skipped:', err);
 }
 
 export { appCheck };
 
-// Connect to emulators in development mode
-const useEmulator = import.meta.env.VITE_USE_EMULATOR === 'true';
+const useEmulator = false;
 
-if (useEmulator) {
-  try {
-    // Auth Emulator (default port: 9099)
-    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { 
-      disableWarnings: true 
-    });
-    console.log('[Firebase] Connected to Auth Emulator at http://127.0.0.1:9099');
-
-    // Firestore Emulator (default port: 8080)
-    connectFirestoreEmulator(db, '127.0.0.1', 8080);
-    console.log('[Firebase] Connected to Firestore Emulator at http://127.0.0.1:8080');
-
-    // Functions Emulator (default port: 5001)
-    connectFunctionsEmulator(functions, '127.0.0.1', 5001);
-    console.log('[Firebase] Connected to Functions Emulator at http://127.0.0.1:5001');
-
-    console.log('[Firebase] ✓ All emulators connected successfully');
-  } catch (error) {
-    console.error('[Firebase] Error connecting to emulators:', error);
-    console.error('[Firebase] Make sure Firebase emulators are running: npm run emulators');
-  }
-} else {
-  console.log('[Firebase] Running in production mode');
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
 }
 
-// Export initialization status for debugging
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId: string | undefined;
+    email: string | null | undefined;
+    emailVerified: boolean | undefined;
+    isAnonymous: boolean | undefined;
+    tenantId: string | null | undefined;
+    providerInfo: Array<{
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }>;
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData.map((provider) => ({
+          providerId: provider.providerId,
+          displayName: provider.displayName,
+          email: provider.email,
+          photoUrl: provider.photoURL,
+        })) ?? [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw error instanceof Error ? error : new Error(JSON.stringify(errInfo));
+}
+
+export async function testConnection(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    console.warn('[Firebase] Browser sedang offline; koneksi Firestore akan dilanjutkan saat online.');
+    return false;
+  }
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
+  } catch (error) {
+    const code = (error as { code?: string })?.code ?? '';
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    // permission-denied on test/connection confirms the server is reachable with Zero-Trust rules active.
+    if (code === 'permission-denied' || msg.includes('permission') || msg.includes('missing or insufficient')) {
+      return true;
+    }
+    if (code === 'unavailable' || msg.includes('client is offline') || msg.includes('unavailable')) {
+      console.warn('[Firebase] Backend Firestore sementara tidak terjangkau; SDK akan mencoba menyambung ulang.');
+      return false;
+    }
+    return true;
+  }
+}
+
 export const firebaseInitialized = {
   app: !!app,
   auth: !!auth,
@@ -150,16 +160,5 @@ export const firebaseInitialized = {
   functions: !!functions,
   appCheck: !!appCheck,
   emulatorMode: useEmulator,
+  databaseId: FIRESTORE_DATABASE_ID,
 };
-
-// Log Firebase initialization status
-console.log('[Firebase] Initialization complete:', {
-  projectId: firebaseConfig.projectId,
-  emulatorMode: useEmulator,
-  services: {
-    auth: firebaseInitialized.auth,
-    firestore: firebaseInitialized.db,
-    functions: firebaseInitialized.functions,
-    appCheck: firebaseInitialized.appCheck,
-  },
-});

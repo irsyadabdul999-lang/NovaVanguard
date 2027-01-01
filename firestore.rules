@@ -2,97 +2,311 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Helper functions
-    function isAuthenticated() {
+
+    // Default deny-all safety net (must remain first)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Phase 3: Global Hardened Helpers ────────────────────────────────────
+    function isSignedIn() {
       return request.auth != null;
     }
-    
+
     function isOwner(uid) {
-      return isAuthenticated() && request.auth.uid == uid;
+      return isSignedIn() && request.auth.uid == uid;
     }
-    
-    // ========================================
-    // Collection 1: players/{uid}
-    // Private read-only access - owner can read their own document
-    // Backend-authoritative: all writes forbidden from client
-    // Requirement: 7.1
-    // ========================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCallsignKey(name) {
+      return name is string && name.size() >= 3 && name.size() <= 16 && name.matches('^[a-z0-9_]{3,16}$');
+    }
+
+    function isValidAvatar(v) {
+      return v is string && v in ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot'];
+    }
+
+    function isValidAccountType(v) {
+      return v is string && v in ['google', 'guest'];
+    }
+
+    function isValidShipId(v) {
+      return v is string && v in [
+        'vanguard', 'viper', 'titan', 'solaris', 'frostbite',
+        'nova', 'phantom', 'volt', 'astral', 'omega'
+      ];
+    }
+
+    function isNonNegNumber(v, maxVal) {
+      return (v is int || v is float) && v >= 0 && v <= maxVal;
+    }
+
+    function isBoundedStringList(lst, maxSize) {
+      return lst is list && lst.size() <= maxSize && (lst.size() == 0 || lst[0] is string);
+    }
+
+    // ── Entity Validators (Eight Pillars: Anti-Update-Gap) ──────────────────
+    function isValidPlayer(data) {
+      return data.keys().hasAll([
+        'uid', 'accountType', 'displayName', 'displayNameLower',
+        'nameLocked', 'avatarId', 'coins', 'unlockedShips',
+        'selectedShipId', 'highScore', 'bestSector', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'accountType', 'displayName', 'displayNameLower',
+        'nameLocked', 'avatarId', 'emailMasked', 'coins',
+        'unlockedShips', 'selectedShipId', 'shipColors',
+        'highScore', 'bestSector', 'bestWave', 'bestTimeSec',
+        'bestRunShipId', 'totalRuns', 'totalBossesDefeated',
+        'totalCoinsEarned', 'shipRunCounts', 'shipBestScores',
+        'achievements', 'claimedAchievements', 'contracts',
+        'codexDiscovered', 'stats', 'lastRenameAt',
+        'createdAt', 'updatedAt'
+      ])
+      && data.uid == request.auth.uid
+      && isValidAccountType(data.accountType)
+      && data.displayName is string
+      && data.displayName.size() >= 3
+      && data.displayName.size() <= 16
+      && data.displayName.matches('^[a-zA-Z0-9_]{3,16}$')
+      && data.displayNameLower is string
+      && data.displayNameLower.size() >= 3
+      && data.displayNameLower.size() <= 16
+      && data.displayNameLower.matches('^[a-z0-9_]{3,16}$')
+      && (data.accountType == 'guest' || !data.displayNameLower.matches('^guest_.*'))
+      && data.nameLocked is bool
+      && isValidAvatar(data.avatarId)
+      && (!('emailMasked' in data) || (data.emailMasked is string && data.emailMasked.size() <= 128))
+      && isNonNegNumber(data.coins, 1000000000)
+      && isBoundedStringList(data.unlockedShips, 10)
+      && isValidShipId(data.selectedShipId)
+      && (!('shipColors' in data) || data.shipColors is map)
+      && isNonNegNumber(data.highScore, 1000000000)
+      && isNonNegNumber(data.bestSector, 4)
+      && (!('bestWave' in data) || isNonNegNumber(data.bestWave, 10000))
+      && (!('bestTimeSec' in data) || isNonNegNumber(data.bestTimeSec, 100000))
+      && (!('bestRunShipId' in data) || isValidShipId(data.bestRunShipId))
+      && (!('totalRuns' in data) || isNonNegNumber(data.totalRuns, 10000000))
+      && (!('totalBossesDefeated' in data) || isNonNegNumber(data.totalBossesDefeated, 10000000))
+      && (!('totalCoinsEarned' in data) || isNonNegNumber(data.totalCoinsEarned, 1000000000))
+      && (!('shipRunCounts' in data) || data.shipRunCounts is map)
+      && (!('shipBestScores' in data) || data.shipBestScores is map)
+      && (!('achievements' in data) || isBoundedStringList(data.achievements, 50))
+      && (!('claimedAchievements' in data) || isBoundedStringList(data.claimedAchievements, 50))
+      && (!('contracts' in data) || (data.contracts is list && data.contracts.size() <= 5))
+      && (!('codexDiscovered' in data) || isBoundedStringList(data.codexDiscovered, 50))
+      && (!('stats' in data) || data.stats is map)
+      && (!('lastRenameAt' in data) || isNonNegNumber(data.lastRenameAt, 9999999999999))
+      && isNonNegNumber(data.createdAt, 9999999999999)
+      && isNonNegNumber(data.updatedAt, 9999999999999);
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'accountType', 'displayName', 'avatarId',
+        'createdAt', 'highScore', 'bestSector', 'totalRuns',
+        'featuredShip', 'counts'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'accountType', 'displayName', 'avatarId',
+        'createdAt', 'highScore', 'bestSector', 'bestWave',
+        'bestTimeSec', 'totalRuns', 'totalBossesDefeated',
+        'totalCoinsEarned', 'featuredShip', 'counts'
+      ])
+      && data.uid == request.auth.uid
+      && isValidAccountType(data.accountType)
+      && data.displayName is string
+      && data.displayName.size() >= 3
+      && data.displayName.size() <= 16
+      && data.displayName.matches('^[a-zA-Z0-9_]{3,16}$')
+      && isValidAvatar(data.avatarId)
+      && isNonNegNumber(data.createdAt, 9999999999999)
+      && isNonNegNumber(data.highScore, 1000000000)
+      && isNonNegNumber(data.bestSector, 4)
+      && (!('bestWave' in data) || isNonNegNumber(data.bestWave, 10000))
+      && (!('bestTimeSec' in data) || isNonNegNumber(data.bestTimeSec, 100000))
+      && isNonNegNumber(data.totalRuns, 10000000)
+      && (!('totalBossesDefeated' in data) || isNonNegNumber(data.totalBossesDefeated, 10000000))
+      && (!('totalCoinsEarned' in data) || isNonNegNumber(data.totalCoinsEarned, 1000000000))
+      && data.featuredShip is map
+      && data.counts is map;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'accountType', 'avatarId',
+        'score', 'shipId', 'sector', 'wave',
+        'timeSec', 'bossesDefeated', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'displayName', 'accountType', 'avatarId',
+        'score', 'shipId', 'sector', 'wave',
+        'timeSec', 'bossesDefeated', 'updatedAt'
+      ])
+      && data.uid == request.auth.uid
+      && isValidAccountType(data.accountType)
+      && data.displayName is string
+      && data.displayName.size() >= 3
+      && data.displayName.size() <= 16
+      && data.displayName.matches('^[a-zA-Z0-9_]{3,16}$')
+      && isValidAvatar(data.avatarId)
+      && isNonNegNumber(data.score, 1000000000)
+      && isValidShipId(data.shipId)
+      && isNonNegNumber(data.sector, 4)
+      && isNonNegNumber(data.wave, 10000)
+      && isNonNegNumber(data.timeSec, 100000)
+      && isNonNegNumber(data.bossesDefeated, 10000)
+      && isNonNegNumber(data.updatedAt, 9999999999999);
+    }
+
+    function isValidUsername(data) {
+      return data.keys().hasAll(['uid', 'accountType', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'accountType', 'createdAt'])
+      && data.uid == request.auth.uid
+      && isValidAccountType(data.accountType)
+      && isNonNegNumber(data.createdAt, 9999999999999);
+    }
+
+    function isValidRun(data) {
+      return data.keys().hasAll([
+        'status', 'uid', 'shipId', 'gameVersion',
+        'nonce', 'serverStartedAt', 'reviveUsed', 'checkpoints'
+      ])
+      && data.keys().hasOnly([
+        'status', 'uid', 'shipId', 'gameVersion',
+        'nonce', 'serverStartedAt', 'serverFinalizedAt',
+        'reviveUsed', 'checkpoints'
+      ])
+      && data.uid == request.auth.uid
+      && data.status in ['active', 'finalized', 'flagged', 'abandoned']
+      && isValidShipId(data.shipId)
+      && data.gameVersion is string && data.gameVersion.size() <= 32
+      && data.nonce is string && data.nonce.size() >= 16 && data.nonce.size() <= 64
+      && isNonNegNumber(data.serverStartedAt, 9999999999999)
+      && (!('serverFinalizedAt' in data) || isNonNegNumber(data.serverFinalizedAt, 9999999999999))
+      && data.reviveUsed is bool
+      && data.checkpoints is list && data.checkpoints.size() <= 60;
+    }
+
+    // ── Collection 1: players/{uid} (Private PII & Economy) ────────────────
+    // NOTE: When migrating to Blaze Plan with Cloud Functions v2 deployed,
+    // lock client writes to `allow write: if false;` so only Admin SDK mutates economy.
     match /players/{uid} {
-      allow read: if isOwner(uid);
-      allow write: if false; // Cloud Functions only
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+      allow create: if isOwner(uid) && isValidId(uid) && isValidPlayer(incoming());
+      allow update: if isOwner(uid)
+        && isValidId(uid)
+        && isValidPlayer(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'accountType', 'displayName', 'displayNameLower', 'nameLocked',
+          'avatarId', 'emailMasked', 'coins', 'unlockedShips',
+          'selectedShipId', 'shipColors', 'highScore', 'bestSector',
+          'bestWave', 'bestTimeSec', 'bestRunShipId', 'totalRuns',
+          'totalBossesDefeated', 'totalCoinsEarned', 'shipRunCounts',
+          'shipBestScores', 'achievements', 'claimedAchievements',
+          'contracts', 'codexDiscovered', 'stats', 'lastRenameAt', 'updatedAt'
+        ]);
+      allow delete: if isOwner(uid) && isValidId(uid);
     }
-    
-    // ========================================
-    // Collection 2: public_profiles/{uid}
-    // Public authenticated read - any authenticated user can read
-    // Backend-authoritative: all writes forbidden from client
-    // Requirements: 7.3, 7.4, 7.5
-    // ========================================
+
+    // ── Collection 2: public_profiles/{uid} (No PII, no spendable coins) ───
     match /public_profiles/{uid} {
-      allow read: if isAuthenticated();
-      allow write: if false; // Cloud Functions only
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if false;
+      allow create: if isOwner(uid) && isValidId(uid) && isValidPublicProfile(incoming());
+      allow update: if isOwner(uid)
+        && isValidId(uid)
+        && isValidPublicProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'accountType', 'displayName', 'avatarId', 'highScore',
+          'bestSector', 'bestWave', 'bestTimeSec', 'totalRuns',
+          'totalBossesDefeated', 'totalCoinsEarned', 'featuredShip', 'counts'
+        ]);
+      allow delete: if isOwner(uid) && isValidId(uid);
     }
-    
-    // ========================================
-    // Collection 3: leaderboard/{uid}
-    // Public authenticated read - any authenticated user can read
-    // Backend-authoritative: all writes forbidden from client
-    // Requirements: 7.6, 7.7
-    // ========================================
+
+    // ── Collection 3: leaderboard/{uid} (Global Top 10, no PII) ────────────
     match /leaderboard/{uid} {
-      allow read: if isAuthenticated();
-      allow write: if false; // Cloud Functions only
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if isSignedIn() && resource.data.score >= 0;
+      allow create: if isOwner(uid) && isValidId(uid) && isValidLeaderboardEntry(incoming());
+      allow update: if isOwner(uid)
+        && isValidId(uid)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'accountType', 'avatarId', 'score',
+          'shipId', 'sector', 'wave', 'timeSec', 'bossesDefeated', 'updatedAt'
+        ]);
+      allow delete: if isOwner(uid) && isValidId(uid);
     }
-    
-    // ========================================
-    // Collection 4: usernames/{displayNameLower}
-    // Get-only access - prevent enumeration (no list queries)
-    // Backend-authoritative: all writes forbidden from client
-    // Requirements: 7.9, 7.10
-    // ========================================
+
+    // ── Collection 4: usernames/{displayNameLower} (No enumeration) ────────
     match /usernames/{displayNameLower} {
-      allow get: if isAuthenticated();
-      allow list: if false; // Prevent enumeration
-      allow write: if false; // Cloud Functions only
+      allow get: if isSignedIn() && isValidCallsignKey(displayNameLower);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidCallsignKey(displayNameLower)
+        && isValidUsername(incoming())
+        && !exists(/databases/$(database)/documents/usernames/$(displayNameLower));
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidCallsignKey(displayNameLower)
+        && existing().uid == request.auth.uid;
     }
-    
-    // ========================================
-    // Collection 5: runs/{runId}
-    // Admin-only access - completely forbidden from client
-    // Backend-authoritative: Cloud Functions only
-    // Requirement: 7.11
-    // ========================================
+
+    // ── Collection 5: runs/{runId} (Owner-scoped + Terminal State Lock) ────
     match /runs/{runId} {
-      allow read, write: if false; // Cloud Functions only
+      allow get: if isOwner(existing().uid) && isValidId(runId);
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(runId)
+        && isValidRun(incoming())
+        && incoming().status == 'active';
+      allow update: if isOwner(existing().uid)
+        && isValidId(runId)
+        && isValidRun(incoming())
+        && existing().status == 'active'
+        && incoming().uid == existing().uid
+        && incoming().nonce == existing().nonce
+        && incoming().serverStartedAt == existing().serverStartedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'serverFinalizedAt', 'reviveUsed', 'checkpoints'
+        ]);
+      allow delete: if false;
     }
-    
-    // ========================================
-    // Collection 6: suspicious_runs/{runId}
-    // Admin-only access - completely forbidden from client
-    // Backend-authoritative: Cloud Functions only
-    // Requirement: 7.12
-    // ========================================
+
+    // ── Collection 6: suspicious_runs/{runId} (Write-once, never client-read)
     match /suspicious_runs/{runId} {
-      allow read, write: if false; // Cloud Functions only
+      allow read: if false;
+      allow create: if isSignedIn()
+        && isValidId(runId)
+        && incoming().uid == request.auth.uid
+        && incoming().keys().hasAll(['runId', 'uid', 'reviewStatus', 'reasons', 'serverDuration', 'flaggedAt'])
+        && incoming().keys().hasOnly(['runId', 'uid', 'reviewStatus', 'reasons', 'serverDuration', 'flaggedAt'])
+        && incoming().reviewStatus == 'pending'
+        && incoming().reasons is list && incoming().reasons.size() <= 20;
+      allow update, delete: if false;
     }
-    
-    // ========================================
-    // Collection 7: rate_limits/{uid}
-    // Admin-only access - completely forbidden from client
-    // Backend-authoritative: Cloud Functions only
-    // Requirement: 7.13
-    // ========================================
+
+    // ── Collection 7: rate_limits/{uid} (Admin/backend only) ───────────────
     match /rate_limits/{uid} {
-      allow read, write: if false; // Cloud Functions only
-    }
-    
-    // ========================================
-    // Collection 8: Default Fallback
-    // Deny-all rule for any unmatched collection paths
-    // Requirement: 7.15
-    // ========================================
-    match /{document=**} {
       allow read, write: if false;
     }
   }

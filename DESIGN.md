@@ -166,9 +166,13 @@ Hasil akhir **tidak boleh** mengandung satu pun pola berikut:
   kosong; pesawat yang sudah dimiliki dihitung (`1 / 10 · Saat ini`). Terbuka → bar penuh emerald seperti kontrak yang
   targetnya tercapai. Filter `Semua · Terbuka · Terkunci` + chip **kategori tema** (Skill · Mekanik · Armada · Progresi).
   Chip "Progresi" = tema perjalanan (kontak pertama, wave, bos, sektor, MK, Codex), bukan "punya bar" — Kolektor ada di Armada.
-- **Riwayat Top 5** — tabel hairline rata kanan mono; skor `#1` amber; empty state; footer rekor.
+- **Entry Gate** — Panel matte terpusat di atas canvas 3D Hangar: emblem + `NOVA VANGUARD` (`Barlow Condensed 700`), tombol CTA chamfer ice-cyan `MASUK DENGAN GOOGLE`, tombol outlined `MAIN SEBAGAI GUEST`, serta deskripsi singkat status akun. Menampilkan banner coral saat gagal dan menangani penutupan popup tanpa error.
+- **Callsign Setup** — Modal dua mode (`new-google` dan `upgrade-guest`) dengan input monospace `3–16` karakter (`[a-zA-Z0-9_]`, tanpa awalan `guest_`), pengecekan ketersediaan debounce `400ms`, indikator centang emerald / error coral, pemilih 6 avatar pilot, dan peringatan pembatalan (nol record tersimpan saat dibatalkan).
+- **Leaderboard Global** — Menggantikan Riwayat Top 5: header `LEADERBOARD GLOBAL — TOP 10 PILOT`, tabel hairline (`# | Pilot | Pesawat | Sektor/Wave | Waktu | Skor`), warna peringkat `#1` gold (`#f59e0b`), `#2` silver (`#94a3b8`), `#3` bronze (`#d97706`), highlight baris `(KAMU)`, badge `GUEST`, baris peringkat global via `getCountFromServer` bila di luar Top 10, tombol muat ulang, dan klik baris untuk membuka Profil Publik.
+- **Profile Modal** — Dua mode (`public` | `private`): kolom kiri (avatar `96px`, callsign, badge `GOOGLE`/`GUEST`, peringkat global, bulan bergabung), kolom kanan (`Statistik Tempur`, `Pesawat Andalan` dengan swatch warna kustom, `Progres Koleksi` 3 bar: Armada `X/10`, Codex `X/16`, Achievement `X/25`). Mode `private` menambahkan pemilih 6 avatar dan seksi `STATUS AKUN` (Guest: tombol `Hubungkan Akun Google`; Google: email ter-mask + ganti callsign + `Keluar`).
+- **Pilot Avatar** — 6 ikon helm/insignia SVG prosedural (`alpha`, `bravo`, `charlie`, `delta`, `echo`, `foxtrot`) dalam palet slate (`#7C8C9F`) + aksen ice-cyan (`#73B3CE`) pada ukuran `24px` (Profile Pill & Leaderboard), `48px` (picker), dan `96px` (Profile Modal).
 - **Pengaturan** — 4 seksi (`Audio`, `Visual & Efek`, `Gameplay & Kontrol`, `Data Save`). Dua aksi
-  destruktif pada baris terpisah, tombol outlined amber / coral, konfirmasi ganda.
+  destruktif pada baris terpisah, tombol outlined amber / coral, konfirmasi ganda. Preferensi audio, grafis, dan kontrol tetap tersimpan lokal (`nova_vanguard_preferences`), sementara progres akun dikelola di Firestore.
 
 Responsif: `< 1024px` Hangar memakai viewport 3D atas (±45–50%) + *bottom sheet* ber-tab; HUD sentuh
 menyesuaikan tepi aman (joystick kiri, `SKILL`/`DASH` kanan, strip buff di atasnya); modal menjadi

@@ -1,0 +1,201 @@
+{
+  "entities": {
+    "PlayerDocument": {
+      "title": "PlayerDocument",
+      "description": "Private player progression, economy, ship customizations, achievements, contracts, and codex discoveries.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountType": { "type": "string", "enum": ["google", "guest"] },
+        "displayName": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-zA-Z0-9_]{3,16}$" },
+        "displayNameLower": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]{3,16}$" },
+        "nameLocked": { "type": "boolean" },
+        "avatarId": { "type": "string", "enum": ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"] },
+        "emailMasked": { "type": "string", "maxLength": 128 },
+        "coins": { "type": "number" },
+        "unlockedShips": { "type": "array" },
+        "selectedShipId": { "type": "string", "maxLength": 32 },
+        "shipColors": { "type": "object" },
+        "highScore": { "type": "number" },
+        "bestSector": { "type": "number" },
+        "bestWave": { "type": "number" },
+        "bestTimeSec": { "type": "number" },
+        "bestRunShipId": { "type": "string", "maxLength": 32 },
+        "totalRuns": { "type": "number" },
+        "totalBossesDefeated": { "type": "number" },
+        "totalCoinsEarned": { "type": "number" },
+        "shipRunCounts": { "type": "object" },
+        "shipBestScores": { "type": "object" },
+        "achievements": { "type": "array" },
+        "claimedAchievements": { "type": "array" },
+        "contracts": { "type": "array" },
+        "codexDiscovered": { "type": "array" },
+        "stats": { "type": "object" },
+        "lastRenameAt": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": [
+        "uid",
+        "accountType",
+        "displayName",
+        "displayNameLower",
+        "nameLocked",
+        "avatarId",
+        "coins",
+        "unlockedShips",
+        "selectedShipId",
+        "highScore",
+        "bestSector",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfileDocument": {
+      "title": "PublicProfileDocument",
+      "description": "Publicly visible player statistics, featured ship, and collection counts without PII or current coin balance.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountType": { "type": "string", "enum": ["google", "guest"] },
+        "displayName": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-zA-Z0-9_]{3,16}$" },
+        "avatarId": { "type": "string", "enum": ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"] },
+        "createdAt": { "type": "number" },
+        "highScore": { "type": "number" },
+        "bestSector": { "type": "number" },
+        "bestWave": { "type": "number" },
+        "bestTimeSec": { "type": "number" },
+        "totalRuns": { "type": "number" },
+        "totalBossesDefeated": { "type": "number" },
+        "totalCoinsEarned": { "type": "number" },
+        "featuredShip": { "type": "object" },
+        "counts": { "type": "object" }
+      },
+      "required": [
+        "uid",
+        "accountType",
+        "displayName",
+        "avatarId",
+        "createdAt",
+        "highScore",
+        "bestSector",
+        "totalRuns",
+        "featuredShip",
+        "counts"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Player's best score entry for the global Top 10 leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-zA-Z0-9_]{3,16}$" },
+        "accountType": { "type": "string", "enum": ["google", "guest"] },
+        "avatarId": { "type": "string", "enum": ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"] },
+        "score": { "type": "number" },
+        "shipId": { "type": "string", "maxLength": 32 },
+        "sector": { "type": "number" },
+        "wave": { "type": "number" },
+        "timeSec": { "type": "number" },
+        "bossesDefeated": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "accountType",
+        "avatarId",
+        "score",
+        "shipId",
+        "sector",
+        "wave",
+        "timeSec",
+        "bossesDefeated",
+        "updatedAt"
+      ]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Case-insensitive callsign uniqueness reservation document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountType": { "type": "string", "enum": ["google", "guest"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["uid", "accountType", "createdAt"]
+    },
+    "RunDocument": {
+      "title": "RunDocument",
+      "description": "Active or finalized run session document with nonce and checkpoints.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["active", "finalized", "flagged", "abandoned"] },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shipId": { "type": "string", "maxLength": 32 },
+        "gameVersion": { "type": "string", "maxLength": 32 },
+        "nonce": { "type": "string", "minLength": 16, "maxLength": 64 },
+        "serverStartedAt": { "type": "number" },
+        "serverFinalizedAt": { "type": "number" },
+        "reviveUsed": { "type": "boolean" },
+        "checkpoints": { "type": "array" }
+      },
+      "required": ["status", "uid", "shipId", "gameVersion", "nonce", "serverStartedAt", "reviveUsed", "checkpoints"]
+    },
+    "SuspiciousRunDocument": {
+      "title": "SuspiciousRunDocument",
+      "description": "Flagged run record awaiting moderation review.",
+      "type": "object",
+      "properties": {
+        "runId": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "reviewStatus": { "type": "string", "enum": ["pending", "confirmed", "dismissed"] },
+        "reasons": { "type": "array" },
+        "serverDuration": { "type": "number" },
+        "flaggedAt": { "type": "number" }
+      },
+      "required": ["runId", "uid", "reviewStatus", "reasons", "serverDuration", "flaggedAt"]
+    },
+    "RateLimitDocument": {
+      "title": "RateLimitDocument",
+      "description": "Per-user rate limit timestamps (backend-only).",
+      "type": "object",
+      "properties": {
+        "startRunTimestamps": { "type": "array" },
+        "finalizeRunTimestamps": { "type": "array" },
+        "lastRenameAt": { "type": "number" }
+      }
+    }
+  },
+  "firestore": {
+    "/players/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerDocument" },
+      "description": "Private player state document readable and writable only by owner."
+    },
+    "/public_profiles/{uid}": {
+      "schema": { "$ref": "#/entities/PublicProfileDocument" },
+      "description": "Public pilot profile statistics readable by signed-in users, writable only by owner."
+    },
+    "/leaderboard/{uid}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Global leaderboard best-score entries readable by signed-in users, writable only by owner."
+    },
+    "/usernames/{displayNameLower}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Case-insensitive callsign reservations; get allowed for uniqueness checks, list denied."
+    },
+    "/runs/{runId}": {
+      "schema": { "$ref": "#/entities/RunDocument" },
+      "description": "Run session records scoped to owning user."
+    },
+    "/suspicious_runs/{runId}": {
+      "schema": { "$ref": "#/entities/SuspiciousRunDocument" },
+      "description": "Flagged runs; write-once by owning session, never readable by client."
+    },
+    "/rate_limits/{uid}": {
+      "schema": { "$ref": "#/entities/RateLimitDocument" },
+      "description": "Admin/backend-only rate limit tracking."
+    }
+  }
+}

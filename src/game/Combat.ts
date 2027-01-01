@@ -312,7 +312,7 @@ export function updateBullets(e: GameEngine, dt: number): void {
         }
         // a blasting shell goes off once per pass over the boss, not every frame it spends inside its depth
         if (b.aoe > 0 && !bossShotDone(b, boss)) explodeBullet(e, b);
-        if (!consumeBullet(e, b, boss)) return;
+        consumeBullet(e, b, boss);
         continue;
       }
       // over the hull but not over an orb: armour. The shot is absorbed for no damage — a clank and a grey spark
@@ -320,7 +320,7 @@ export function updateBullets(e: GameEngine, dt: number): void {
         e.audio.playMetalHit();
         e.particles.emit({ x: b.x, y: b.y, z: b.z, count: 3, color: '#94a3b8', color2: '#ffffff', speed: [2, 6], size: [0.06, 0.16], life: [0.08, 0.2], drift: 0 });
         if (b.aoe > 0 && !bossShotDone(b, boss)) explodeBullet(e, b);
-        if (!consumeBullet(e, b, boss)) return;
+        consumeBullet(e, b, boss);
         continue;
       }
     }
@@ -340,8 +340,7 @@ export function updateBullets(e: GameEngine, dt: number): void {
       if (b.aoe > 0) explodeBullet(e, b);
       b.hitIds.push(o.uid);
       if (b.hitIds.length > 8) b.hitIds.shift();
-      if (!consumeBullet(e, b, o)) return;
-      if (!b.active) break;
+      if (!consumeBullet(e, b, o)) break;
     }
   }
 }
@@ -876,7 +875,7 @@ export function destroyObstacle(e: GameEngine, o: Obstacle, cause: Cause, noLoot
 
   if (noLoot) return;
   const isEnemy = kind === 'drone';
-  if (isEnemy) r.enemies++; else if (kind !== 'gate' && kind !== 'anomaly') r.kills++;
+  if (isEnemy) { r.enemies++; r.droneKills++; } else if (kind !== 'gate' && kind !== 'anomaly') r.kills++;
   if (o.score > 0) { e.addScore(o.score); e.float(`+${Math.round(o.score * r.comboMult * (r.buffs.has('doubleScore') ? 2 : 1))}`, x, y, z, '#ffffff', 'sm'); }
   e.addCombo();
   // loot

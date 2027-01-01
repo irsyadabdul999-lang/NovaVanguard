@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Award, Check, Copy, Home, Orbit, Play, RotateCcw, Settings } from 'lucide-react';
+import { Award, Check, Copy, Home, Loader2, Orbit, Play, RotateCcw, Settings, ShieldAlert, Trophy } from 'lucide-react';
 import type { DebriefMeta } from '../game/GameEngine';
 import type { RunStats, ShipId } from '../types';
 import { useSave } from '../game/Save';
+import { claimAchievement as claimAchievementCloud, claimContract as claimContractCloud } from '../lib/api';
 import { game, pushToast } from '../game/instance';
 import { Brand, clampPct, CoinIcon, fmt, fmtTime, GameButton, ProgressBar } from './primitives';
 import { SettingsPanel } from './Menus';
 import { ClaimButton, ContractsPanel } from './Contracts';
-import { claimAchievement, claimContract, isClaimable } from '../game/Save';
+import { isClaimable } from '../game/Save';
 
 // ── Pause ───────────────────────────────────────────────────────────────────
 export function PauseMenu({ onResume, onRestart, onQuit }: { onResume: () => void; onRestart: () => void; onQuit: () => void }) {
@@ -97,7 +98,19 @@ function Metric({ label, value, coin = false }: { label: string; value: string; 
 }
 
 // ── Revive offer ───────────────────────────────────────────────────────────
-export function ReviveOffer({ seconds, onRevive, onEnd }: { seconds: number; onRevive: () => void; onEnd: () => void }) {
+export function ReviveOffer({
+  seconds,
+  busy = false,
+  error = null,
+  onRevive,
+  onEnd,
+}: {
+  seconds: number;
+  busy?: boolean;
+  error?: string | null;
+  onRevive: () => void;
+  onEnd: () => void;
+}) {
   const [t, setT] = useState(seconds);
   useEffect(() => {
     const start = performance.now();
@@ -115,7 +128,11 @@ export function ReviveOffer({ seconds, onRevive, onEnd }: { seconds: number; onR
       <div className="panel animate-rise w-full max-w-[420px] p-6">
         <h2 className="font-display text-[28px] font-bold leading-none tracking-[0.04em] text-fg">Lanjutkan misi?</h2>
         <p className="mt-3 text-[14px] text-fg-2"><span className="font-mono text-coin">250 koin</span> · Pulih 50% HP + shockwave</p>
-        {/* bar countdown tipis 6 s */}
+        {error && (
+          <p className="mt-3 rounded-chip border border-danger/55 bg-danger/10 px-3 py-2 text-[12.5px] text-danger">
+            {error}
+          </p>
+        )}
         <div className="mt-5 h-[3px] w-full rounded-[1px] bg-fg-3/25">
           <div className="h-full rounded-[1px] bg-accent" style={{ width: `${Math.max(0, Math.min(100, (t / seconds) * 100))}%` }} />
         </div>
@@ -123,8 +140,12 @@ export function ReviveOffer({ seconds, onRevive, onEnd }: { seconds: number; onR
           <span>Sisa waktu</span><span className="text-fg">{Math.ceil(t)}s</span>
         </div>
         <div className="mt-5 flex gap-2">
-          <GameButton variant="cta" size="lg" className="flex-1" onClick={onRevive}>Revive</GameButton>
-          <GameButton variant="outline" size="lg" className="flex-1" onClick={onEnd}>Akhiri Misi</GameButton>
+          <GameButton variant="cta" size="lg" className="flex-1" disabled={busy} onClick={onRevive}>
+            {busy ? 'Memproses...' : 'Revive'}
+          </GameButton>
+          <GameButton variant="outline" size="lg" className="flex-1" disabled={busy} onClick={onEnd}>
+            Akhiri Misi
+          </GameButton>
         </div>
       </div>
     </div>
@@ -169,8 +190,8 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function Debrief({ run, meta, onRetry, onHangar }: {
-  run: RunStats; meta: DebriefMeta; onRetry: () => void; /** `focus` = kapal yang dituju tombol “Ke Hangar →” (pesawat berikutnya yang belum terbuka) */
+export function Debrief({ run, meta, restarting = false, onRetry, onHangar }: {
+  run: RunStats; meta: DebriefMeta; restarting?: boolean; onRetry: () => void; /** `focus` = kapal yang dituju tombol “Ke Hangar →” (pesawat berikutnya yang belum terbuka) */
   onHangar: (focus?: ShipId) => void;
 }) {
   const score = useCountUp(run.score);
@@ -178,13 +199,13 @@ export function Debrief({ run, meta, onRetry, onHangar }: {
   useEffect(() => {
     // Enter / Space = Main Lagi — kecuali fokus berada di tombol lain (agar tombol itu yang diaktifkan)
     const onKey = (e: KeyboardEvent): void => {
-      if (e.code !== 'Enter' && e.code !== 'Space') return;
+      if (restarting || (e.code !== 'Enter' && e.code !== 'Space')) return;
       if ((e.target as HTMLElement | null)?.closest?.('button, a, input, textarea, select')) return;
       e.preventDefault(); onRetry();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onRetry]);
+  }, [onRetry, restarting]);
 
   const ship = meta.nextShip;
   const [headline, squareColor] = meta.reason === 'death'
@@ -212,10 +233,11 @@ export function Debrief({ run, meta, onRetry, onHangar }: {
     else pushToast('Gagal menyalin — browser memblokir akses clipboard.', 'warn');
   };
 
-  const badges: string[] = [];
-  if (meta.isHighScore) badges.push('Rekor Baru');
-  if (meta.topRank) badges.push(`Top 5 #${meta.topRank}`);
-  if (meta.isNewBestSector) badges.push('Sektor Terbaik');
+  const statusLabel = meta.verifying
+    ? 'Memverifikasi skor...'
+    : meta.flagged
+      ? 'Tidak terverifikasi'
+      : 'Progres tersimpan';
 
   const metrics: { label: string; value: string; sub?: string; title?: string }[] = [
     { label: 'Wave', value: `W${run.wave}` },
@@ -228,10 +250,12 @@ export function Debrief({ run, meta, onRetry, onHangar }: {
 
   // yang dibuka / diselesaikan run ini. Hadiahnya belum dibayar: tombol [Klaim] di tiap baris (atau "Diklaim"
   // bila sudah diklaim — mis. dari toast Hangar atau baris ini sendiri)
-  const news: { kind: 'ach' | 'contract'; text: string; reward: number; id: string; claimed: boolean }[] = [
-    ...meta.newAchievements.map((a) => ({ kind: 'ach' as const, text: a.name, reward: a.reward, id: a.id, claimed: !isClaimable(save, a.id) })),
-    ...meta.finishedContracts.map((c) => ({ kind: 'contract' as const, text: c.title, reward: c.reward, id: c.uid, claimed: !save.contracts.some((x) => x.uid === c.uid) })),
-  ];
+  const news: { kind: 'ach' | 'contract'; text: string; reward: number; id: string; claimed: boolean }[] = meta.flagged
+    ? []
+    : [
+        ...meta.newAchievements.map((a) => ({ kind: 'ach' as const, text: a.name, reward: a.reward, id: a.id, claimed: !isClaimable(save, a.id) })),
+        ...meta.finishedContracts.map((c) => ({ kind: 'contract' as const, text: c.title, reward: c.reward, id: c.uid, claimed: !save.contracts.some((x) => x.uid === c.uid) })),
+      ];
 
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center bg-backdrop p-3 sm:p-6">
@@ -250,32 +274,76 @@ export function Debrief({ run, meta, onRetry, onHangar }: {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 pt-5 sm:px-7">
           <span className="h-2.5 w-2.5 shrink-0" style={{ background: squareColor }} />
           <h1 className="font-display text-[20px] font-bold uppercase tracking-[0.1em] text-fg">{headline}</h1>
-          <span className="ml-auto font-mono text-[12px] uppercase tracking-[0.08em] text-fg-2">{shipDef.code} {shipDef.name} · Sektor {run.sector} · Progres tersimpan</span>
+          <span className="ml-auto inline-flex items-center gap-1.5 font-mono text-[12px] uppercase tracking-[0.08em] text-fg-2">
+            {meta.verifying && <Loader2 size={12} className="animate-spin text-accent" />}
+            {shipDef.code} {shipDef.name} · Sektor {run.sector} · {statusLabel}
+          </span>
         </div>
+
+        {meta.flagged && (
+          <div className="mx-5 mt-4 flex items-center gap-2.5 rounded-chip border border-danger/55 bg-danger/10 px-4 py-2.5 text-[13px] text-fg sm:mx-7">
+            <ShieldAlert size={16} className="shrink-0 text-danger" />
+            <span>Skor tidak dapat diverifikasi oleh server. Hadiah koin dan peringkat leaderboard tidak diberikan untuk misi ini.</span>
+          </div>
+        )}
+
+        {meta.verifyError && !meta.flagged && (
+          <div className="mx-5 mt-4 rounded-chip border border-coin/55 bg-coin/10 px-4 py-2.5 text-[12.5px] text-coin sm:mx-7">
+            {meta.verifyError}
+          </div>
+        )}
 
         {/* 2. skor hero */}
         <div className="flex flex-col items-center px-5 pb-6 pt-7 text-center">
           <div className="hud-label">Skor Akhir</div>
-          <div className={`mt-2 font-mono text-[56px] font-medium leading-none sm:text-[68px] ${meta.isHighScore ? 'text-coin' : 'text-fg'}`}>{fmt(score)}</div>
+          <div className={`mt-2 font-mono text-[56px] font-medium leading-none tabular-nums sm:text-[68px] ${meta.isHighScore && !meta.flagged ? 'text-coin' : 'text-fg'}`}>{fmt(score)}</div>
           <div className="mt-3 flex min-h-[22px] flex-wrap items-center justify-center gap-2">
-            {meta.isHighScore && <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-coin/60 bg-coin/15 px-2.5 py-0.5 font-display text-[12px] font-semibold uppercase tracking-[0.16em] text-coin"><Award size={12} />Rekor Baru</span>}
-            {meta.topRank && <span className="rounded-[2px] border border-line-strong px-2.5 py-0.5 font-display text-[12px] font-semibold uppercase tracking-[0.16em] text-fg">Top 5 #{meta.topRank}</span>}
-            {meta.isNewBestSector && <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-strong px-2.5 py-0.5 font-display text-[12px] font-semibold uppercase tracking-[0.16em] text-perm"><Orbit size={12} />Sektor Terbaik</span>}
+            {meta.verifying && (
+              <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-accent/40 bg-accent/10 px-2.5 py-0.5 font-display text-[12px] font-semibold uppercase tracking-[0.14em] text-accent">
+                <Loader2 size={12} className="animate-spin" />Memverifikasi skor...
+              </span>
+            )}
+            {!meta.verifying && !meta.flagged && meta.isHighScore && (
+              <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-coin/60 bg-coin/15 px-2.5 py-0.5 font-display text-[12px] font-semibold uppercase tracking-[0.16em] text-coin">
+                <Award size={12} />Rekor Baru
+              </span>
+            )}
+            {!meta.verifying && !meta.flagged && meta.inTop10 && (
+              <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-coin/60 bg-coin/15 px-2.5 py-0.5 font-display text-[12px] font-semibold uppercase tracking-[0.16em] text-coin">
+                <Trophy size={12} />Masuk Top 10
+              </span>
+            )}
+            {!meta.verifying && !meta.flagged && meta.topRank && (
+              <span className="rounded-[2px] border border-line-strong px-2.5 py-0.5 font-display text-[12px] font-semibold uppercase tracking-[0.16em] text-fg">
+                #{meta.topRank} Global
+              </span>
+            )}
+            {!meta.flagged && meta.isNewBestSector && (
+              <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-strong px-2.5 py-0.5 font-display text-[12px] font-semibold uppercase tracking-[0.16em] text-perm">
+                <Orbit size={12} />Sektor Terbaik
+              </span>
+            )}
             {!meta.isHighScore && meta.previousHigh > 0 && <span className="font-mono text-[12px] text-fg-3">Rekor {fmt(meta.previousHigh)}</span>}
           </div>
         </div>
 
         {/* 3. baris koin + breakdown inline */}
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-y border-hairline px-5 py-4 sm:px-7">
-          <span className="inline-flex items-center gap-2 font-display text-[20px] font-semibold uppercase tracking-[0.1em] text-coin"><CoinIcon size={16} />+{fmt(run.coins.total)} Koin</span>
+          {meta.flagged ? (
+            <span className="inline-flex items-center gap-2 font-display text-[20px] font-semibold uppercase tracking-[0.1em] text-fg-3">
+              <CoinIcon size={16} />+0 Koin <span className="font-ui text-[12px] font-normal normal-case tracking-normal">(tidak dikreditkan)</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-2 font-display text-[20px] font-semibold uppercase tracking-[0.1em] text-coin"><CoinIcon size={16} />+{fmt(run.coins.total)} Koin</span>
+          )}
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[13px] text-fg-2">
-            {breakdown.map((s, i) => (
+            {!meta.flagged && breakdown.map((s, i) => (
               <span key={s.label} className="inline-flex items-center gap-2">
                 {i > 0 && <span className="text-fg-3">·</span>}
                 <span className="font-ui text-fg-3">{s.label}</span> <span className={s.value < 0 ? 'text-danger' : 'text-fg'}>{s.value < 0 ? '−' : ''}{fmt(Math.abs(s.value))}</span>
               </span>
             ))}
-            {breakdown.length > 0 && <span className="text-fg-3">→</span>}
+            {!meta.flagged && breakdown.length > 0 && <span className="text-fg-3">→</span>}
             <span className="font-ui text-fg-3">Saldo</span> <span className="inline-flex items-center gap-1.5 text-coin"><CoinIcon size={11} />{fmt(save.coins)}</span>
           </span>
         </div>
@@ -323,9 +391,23 @@ export function Debrief({ run, meta, onRetry, onHangar }: {
                 {n.claimed ? (
                   <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[13px] text-fg-3"><Check size={14} className="text-perm" />+{fmt(n.reward)} diklaim</span>
                 ) : n.kind === 'ach' ? (
-                  <ClaimButton reward={n.reward} onClaim={() => claimAchievement(n.id)} className="shrink-0" />
+                  <ClaimButton
+                    reward={n.reward}
+                    onClaim={async () => {
+                      const res = await claimAchievementCloud(n.id);
+                      return res.reward;
+                    }}
+                    className="shrink-0"
+                  />
                 ) : (
-                  <ClaimButton reward={n.reward} onClaim={() => claimContract(n.id)?.reward ?? null} className="shrink-0" />
+                  <ClaimButton
+                    reward={n.reward}
+                    onClaim={async () => {
+                      const res = await claimContractCloud(n.id);
+                      return res.reward;
+                    }}
+                    className="shrink-0"
+                  />
                 )}
               </div>
             ))}
@@ -334,7 +416,9 @@ export function Debrief({ run, meta, onRetry, onHangar }: {
 
         {/* 7. footer aksi */}
         <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-hairline px-4 py-4 sm:flex-nowrap sm:px-7">
-          <GameButton variant="cta" size="lg" className="flex-1 px-4 sm:flex-none sm:px-6" icon={<RotateCcw size={16} className="hidden sm:inline" />} onClick={onRetry}>Main Lagi</GameButton>
+          <GameButton variant="cta" size="lg" className="flex-1 px-4 sm:flex-none sm:px-6" disabled={restarting} icon={<RotateCcw size={16} className="hidden sm:inline" />} onClick={onRetry}>
+            {restarting ? 'Memulai...' : 'Main Lagi'}
+          </GameButton>
           <GameButton variant="outline" size="lg" className="flex-1 px-4 sm:flex-none sm:px-6" icon={<Home size={15} className="hidden sm:inline" />} onClick={() => onHangar()}>Ke Hangar</GameButton>
           <button type="button" onClick={() => void copy()} title="Salin skor"
             className="ml-auto inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[2px] px-2.5 font-ui text-[13px] font-medium text-fg-2 transition-colors duration-150 ease-telemetry hover:bg-elevated hover:text-fg active:bg-elevated"
