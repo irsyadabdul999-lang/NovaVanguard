@@ -777,21 +777,32 @@ export async function reviveRun(
   }
 }
 
+let codexResetDepth = 0;
+const codexScansInFlight = new Set<Promise<void>>();
+
 /**
  * Persist a newly discovered Codex / Tactical Scan key immediately so mid-run refreshes,
  * quits, or revives never cause already-scanned hazards to reappear on the next run.
  */
 export async function persistCodexScan(key: string): Promise<void> {
-  if (USE_CLOUD_FUNCTIONS) return;
+  if (USE_CLOUD_FUNCTIONS || codexResetDepth > 0) return;
   const uid = auth.currentUser?.uid;
   if (!uid || !key) return;
+  const task = (async () => {
+    try {
+      await updateDoc(doc(db, 'players', uid), {
+        codexDiscovered: arrayUnion(key),
+        updatedAt: Date.now(),
+      });
+    } catch (err) {
+      console.warn('[API] persistCodexScan failed:', err);
+    }
+  })();
+  codexScansInFlight.add(task);
   try {
-    await updateDoc(doc(db, 'players', uid), {
-      codexDiscovered: arrayUnion(key),
-      updatedAt: Date.now(),
-    });
-  } catch (err) {
-    console.warn('[API] persistCodexScan failed:', err);
+    await task;
+  } finally {
+    codexScansInFlight.delete(task);
   }
 }
 
@@ -1314,14 +1325,19 @@ export async function claimContract(
 }
 
 export async function resetCodex(): Promise<CloudPlayerDoc> {
-  if (USE_CLOUD_FUNCTIONS) {
-    const res = await httpsCallable<void, { player: CloudPlayerDoc }>(functions, 'resetCodex')();
-    hydrateSaveFromCloud(res.data.player);
-    return res.data.player;
-  }
-
-  const uid = requireUid();
+  codexResetDepth += 1;
   try {
+    if (USE_CLOUD_FUNCTIONS) {
+      const res = await httpsCallable<void, { player: CloudPlayerDoc }>(functions, 'resetCodex')();
+      hydrateSaveFromCloud(res.data.player);
+      return res.data.player;
+    }
+
+    if (codexScansInFlight.size > 0) {
+      await Promise.allSettled([...codexScansInFlight]);
+    }
+
+    const uid = requireUid();
     const updated = await runTransaction(db, async (tx) => {
       const playerRef = doc(db, 'players', uid);
       const publicRef = doc(db, 'public_profiles', uid);
@@ -1336,7 +1352,9 @@ export async function resetCodex(): Promise<CloudPlayerDoc> {
     hydrateSaveFromCloud(updated);
     return updated;
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `players/${uid}`);
+    handleFirestoreError(err, OperationType.UPDATE, `players/${auth.currentUser?.uid ?? 'unknown'}`);
+  } finally {
+    codexResetDepth -= 1;
   }
 }
 

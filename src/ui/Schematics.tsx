@@ -364,12 +364,14 @@ const PASSIVE: Record<PassiveId, (p: Pen) => void> = {
     arc(p, 12, 0, 8, -Math.PI / 2, Math.PI * 0.9, hexA(VOLT, 0.35), 2); arc(p, 12, 0, 8, -Math.PI / 2, Math.PI * 0.35, VOLT, 2);
     tag(p, '−1.5s', 12, 16, VOLT, 6);
   },
-  celestialLuck(p) { // +25 % buff drop rate (situational), +2 s temporary buffs
-    for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2; line(p, -6, 0, -6 + Math.cos(a) * 11, Math.sin(a) * 11, COIN, 1.4); }
-    for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2 + Math.PI / 4; line(p, -6, 0, -6 + Math.cos(a) * 6, Math.sin(a) * 6, hexA(COIN, 0.6), 1); }
-    glow(p, -6, 0, 6, COIN, 0.8);
-    poly(p, [[15, -13], [19, -9], [15, -5], [11, -9]], SIT, 1.2, true, hexA(SIT, 0.25)); poly(p, [[11, 5], [19, 5], [19, 13], [11, 13]], PERM, 1.2, true, hexA(PERM, 0.2));
-    tag(p, '+2s', 15, -20, hexA(PERM, 0.95), 5.5); tag(p, '+25%', 15, 20, hexA(COIN, 0.9), 5.5);
+  celestialLuck(p) { // +25 % buff drop rate, +2 s temporary buffs
+    for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2; line(p, -7, -2, -7 + Math.cos(a) * 11, -2 + Math.sin(a) * 11, COIN, 1.4); }
+    for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2 + Math.PI / 4; line(p, -7, -2, -7 + Math.cos(a) * 6, -2 + Math.sin(a) * 6, hexA(COIN, 0.6), 1); }
+    glow(p, -7, -2, 6, COIN, 0.8);
+    tag(p, '+25%', -7, 17, hexA(COIN, 0.95), 5.5);
+    ring(p, 15, -2, 5.5, hexA(ACCENT, 0.35), 1.2);
+    arc(p, 15, -2, 5.5, -Math.PI / 2, Math.PI * 0.65, ACCENT, 1.6);
+    tag(p, '+2s', 15, -14, hexA(ACCENT, 0.95), 5.5);
   },
   apexSovereign(p) { // two permanent escorts + one free Emergency Revive per run
     ship(p, 0, -1, 7, INK);

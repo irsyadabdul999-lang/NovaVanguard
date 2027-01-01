@@ -28,7 +28,7 @@ export const SHIPS: ShipDef[] = [
     tagline: 'Benteng terbang. Lambat, tebal, dan menghancurkan segalanya di depannya.',
     stats: { hull: 10, speed: 4, firepower: 8, fireRate: 4, handling: 4 },
     maxHp: 6, moveSpeed: 13, hitRadius: 0.95,
-    weapon: { type: 'flakSpread', name: 'Flak Plasma Spread', desc: '5 proyektil plasma menyebar dengan daya hancur besar jarak menengah.', damage: 1.2, fireRate: 3 },
+    weapon: { type: 'flakSpread', name: 'Flak Plasma Spread', desc: 'Proyektil plasma menyebar dengan daya hancur besar jarak menengah (3 peluru di Lv.1, +2 tiap level hingga 9).', damage: 1.2, fireRate: 3 },
     skill: { id: 'aegisDome', name: 'Aegis Dome', desc: 'Kubah energi heksagonal 360° selama 5 detik yang menghancurkan meteor kecil & proyektil.', cooldown: 18, duration: 5 },
     passive: { id: 'bulkhead', name: 'Reinforced Bulkhead', desc: '+2 Max HP & regenerasi 1 charge perisai mini setiap 25 detik jika tidak terkena damage.' },
     presets: [['#374151', '#d97706', '#fbbf24'], ['#1f2937', '#10b981', '#34d399'], ['#27272a', '#94a3b8', '#e2e8f0']],

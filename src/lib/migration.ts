@@ -50,14 +50,14 @@ export function migrateLocalStorage(): boolean {
     // Check if migration already completed
     const newData = localStorage.getItem(NEW_KEY);
     if (newData) {
-      console.log('[Migration] Already migrated - new preferences key exists');
+      if (import.meta.env.DEV) console.log('[Migration] Already migrated - new preferences key exists');
       return false;
     }
 
     // Check if old save exists
     const oldData = localStorage.getItem(OLD_KEY);
     if (!oldData) {
-      console.log('[Migration] No old save data found - nothing to migrate');
+      if (import.meta.env.DEV) console.log('[Migration] No old save data found - nothing to migrate');
       return false;
     }
 
@@ -96,11 +96,11 @@ export function migrateLocalStorage(): boolean {
 
     // Write new preferences-only key
     localStorage.setItem(NEW_KEY, JSON.stringify(preferences));
-    console.log('[Migration] Preferences migrated successfully:', preferences);
+    if (import.meta.env.DEV) console.log('[Migration] Preferences migrated successfully:', preferences);
 
     // Delete old key completely (removes all game progress data)
     localStorage.removeItem(OLD_KEY);
-    console.log('[Migration] Old save data deleted - local game progress removed');
+    if (import.meta.env.DEV) console.log('[Migration] Old save data deleted - local game progress removed');
 
     return true;
   } catch (error) {

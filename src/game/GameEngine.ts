@@ -33,7 +33,7 @@ import { WeaponReticle } from './WeaponReticle';
 import { weaponVolley, type VolleyItem } from './Volley';
 import { saveStore } from './Save';
 import {
-  applyBuff, destroyObstacle, dropBuff, shipRadius, updateBuffs, updateBullets, updateEnemyBullets,
+  applyBuff, areaDamage, destroyObstacle, dropBuff, shipRadius, updateBuffs, updateBullets, updateEnemyBullets,
   updateObstacles, updatePickups, updateSkillEffects, useSkill,
 } from './Combat';
 import { bossArmourAt, bossNodeAt, closestLiveNode, hitBoss, nodeId, nodeWorld, spawnBoss, strikeNode, bossName, type NodePoint } from './Boss';
@@ -1091,15 +1091,28 @@ export class GameEngine {
     this.beamSoundTimer -= s;
     if (this.beamSoundTimer <= 0) { this.audio.playShoot(r.shipId); this.beamSoundTimer = 0.18; this.fireFeedback(); this.ship?.triggerRecoil?.(0.45); }
     const dmg = this.shipDef.weapon.damage * this.damageMult() * (r.overdrive > 0 ? 1.6 : 1) * (heat ? 1.5 : 1) * s;
+    let burstAt: { x: number; y: number; z: number } | null = null;
     for (const o of this.obstacles.activeList) {
       if (o.radius <= 0 && o.kind !== 'gate') continue;
       const reach = 0.35 + wide * 0.5;
       if (Math.hypot(o.x - px, o.y - py) < o.radius + reach) {
         if (!this.hitObstacle(o, dmg, px, py, true, reach)) continue; // a boss: the beam is on its armour, not on an orb
         const aim = this.aimPoint(o, px, py);
+        if (r.aoeCharge && !burstAt) burstAt = { x: aim.x, y: aim.y, z: aim.z };
         this.hitMarker(o, aim.x, aim.y, aim.z, 140); // continuous beam: one steady marker per target, rate-limited
         if (o.active && Math.random() < 0.3) this.hitSpark(o, r.colors[2]);
       }
+    }
+    if (burstAt) {
+      r.aoeCharge = false;
+      r.buffs.delete('overcharge');
+      const burstDmg = this.shipDef.weapon.damage * this.damageMult() * 4;
+      const burstColor = heat ? '#fde68a' : r.colors[2];
+      this.fx.shockwaveFacing(burstAt.x, burstAt.y, burstAt.z, burstColor, 0.4, 4.5, 0.35);
+      this.particles.emit({ x: burstAt.x, y: burstAt.y, z: burstAt.z, count: 16, color: burstColor, color2: '#ffffff', speed: [5, 13], size: [0.22, 0.48], life: [0.2, 0.45], drift: 0.2 });
+      this.audio.playExplosion('large');
+      this.shake(0.22);
+      areaDamage(this, burstAt.x, burstAt.y, burstAt.z, 4.5, burstDmg, 'bullet');
     }
   }
 
