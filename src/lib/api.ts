@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   doc,
   getCountFromServer,
@@ -9,6 +10,7 @@ import {
   query,
   runTransaction,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -23,6 +25,7 @@ import {
   sanitizeColors,
   sanitizeContracts,
   sanitizeStats,
+  saveStore,
   tierKillsOfRun,
   type CloudPlayerDoc,
 } from '../game/Save';
@@ -456,7 +459,12 @@ export async function upgradeGuestToGoogle(callsign: string, avatarId: AvatarId)
   if (!fmt.valid) throw Object.assign(new Error(fmt.reason), { code: 'invalid-argument' });
   const safeAvatar: AvatarId = isValidAvatarId(avatarId) ? avatarId : DEFAULT_AVATAR_ID;
   const newLower = trimmed.toLowerCase();
-  const emailMasked = maskEmail(auth.currentUser?.email);
+  const currentUser = auth.currentUser;
+  const googleEmail =
+    currentUser?.email ??
+    currentUser?.providerData.find((p) => p.providerId === 'google.com')?.email ??
+    null;
+  const emailMasked = maskEmail(googleEmail);
 
   try {
     const updated = await runTransaction(db, async (tx) => {
@@ -714,7 +722,13 @@ export async function reviveRun(
       functions,
       'reviveRun',
     )({ runId, nonce });
-    hydrateSaveFromCloud(res.data.player);
+    const localScanned = saveStore.get().scannedObstacles;
+    const localAch = saveStore.get().achievements;
+    hydrateSaveFromCloud({
+      ...res.data.player,
+      codexDiscovered: [...new Set([...(res.data.player.codexDiscovered ?? []), ...localScanned])].slice(0, 50),
+      achievements: [...new Set([...(res.data.player.achievements ?? []), ...localAch])].slice(0, 50),
+    });
     return res.data;
   }
 
@@ -750,10 +764,34 @@ export async function reviveRun(
       tx.set(playerRef, next);
       return { balance: next.coins, player: next };
     });
-    hydrateSaveFromCloud(result.player);
+    const localScanned = saveStore.get().scannedObstacles;
+    const localAch = saveStore.get().achievements;
+    hydrateSaveFromCloud({
+      ...result.player,
+      codexDiscovered: [...new Set([...(result.player.codexDiscovered ?? []), ...localScanned])].slice(0, 50),
+      achievements: [...new Set([...(result.player.achievements ?? []), ...localAch])].slice(0, 50),
+    });
     return result;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `runs/${runId}`);
+  }
+}
+
+/**
+ * Persist a newly discovered Codex / Tactical Scan key immediately so mid-run refreshes,
+ * quits, or revives never cause already-scanned hazards to reappear on the next run.
+ */
+export async function persistCodexScan(key: string): Promise<void> {
+  if (USE_CLOUD_FUNCTIONS) return;
+  const uid = auth.currentUser?.uid;
+  if (!uid || !key) return;
+  try {
+    await updateDoc(doc(db, 'players', uid), {
+      codexDiscovered: arrayUnion(key),
+      updatedAt: Date.now(),
+    });
+  } catch (err) {
+    console.warn('[API] persistCodexScan failed:', err);
   }
 }
 

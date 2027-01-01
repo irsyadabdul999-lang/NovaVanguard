@@ -16,7 +16,7 @@ import { getObstacleDef } from '../data/obstacles';
 import { BOSS_DEFS, bossKey, ladderRungFor, romanTier } from '../data/bosses';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { isScanned, recordScan, SCAN_REWARD, DEFAULT_SETTINGS, commitRun, evaluatePassiveAchievements } from './Save';
-import { submitRunCheckpoint } from '../lib/api';
+import { persistCodexScan, submitRunCheckpoint } from '../lib/api';
 import { clamp, damp, dist2, DT_MAX, HUD_HZ, lerp, rand, BOUND_X, BOUND_Y } from './constants';
 import { Input, type Action } from './Input';
 import { Environment } from './Environment';
@@ -1740,6 +1740,7 @@ export class GameEngine {
     if (idx >= 0) this.pendingScans.splice(idx, 1);
     const key = this.codexKeyOf(o);
     if (!recordScan(key)) return; // already scanned meanwhile
+    void persistCodexScan(key);
     const r = this.r;
     r.coins.bonus += SCAN_REWARD;
     const def = isBoss ? BOSS_DEFS[o.variant] : getObstacleDef(o.kind);

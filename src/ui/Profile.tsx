@@ -419,37 +419,45 @@ export function ProfileModal({
                             className="h-10 rounded-chip border border-hairline bg-canvas/60 px-3 font-mono text-[13px] text-fg-3"
                           />
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <div className="flex flex-col gap-2 pt-1">
                           {onLinkGoogle && (
                             <GameButton
                               variant="cta"
                               size="md"
-                              onClick={onLinkGoogle}
+                              full
+                              onClick={() => {
+                                onClose();
+                                onLinkGoogle();
+                              }}
                               icon={<Link2 size={15} />}
                             >
                               Hubungkan Akun Google
                             </GameButton>
                           )}
-                          <GameButton
-                            variant="outline"
-                            size="md"
-                            upper={false}
-                            onClick={() => openAccountModal('switch')}
-                            icon={<RefreshCw size={14} />}
-                          >
-                            Ganti Akun
-                          </GameButton>
-                          {onSignOut && (
+                          <div className="flex flex-wrap items-center gap-2">
                             <GameButton
                               variant="outline"
                               size="md"
                               upper={false}
-                              onClick={() => openAccountModal('signout')}
-                              icon={<LogOut size={14} />}
+                              onClick={() => openAccountModal('switch')}
+                              icon={<RefreshCw size={14} />}
+                              className="flex-1"
                             >
-                              Keluar
+                              Ganti Akun
                             </GameButton>
-                          )}
+                            {onSignOut && (
+                              <GameButton
+                                variant="outline"
+                                size="md"
+                                upper={false}
+                                onClick={() => openAccountModal('signout')}
+                                icon={<LogOut size={14} />}
+                                className="flex-1"
+                              >
+                                Keluar
+                              </GameButton>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ) : (

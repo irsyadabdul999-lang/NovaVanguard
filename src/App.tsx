@@ -111,11 +111,13 @@ export default function App() {
   const [hangarFocus, setHangarFocus] = useState<ShipId | null>(null);
   const floatTimers = useRef<number[]>([]);
   const activeDebriefRunIdRef = useRef<string | null>(null);
+  const pendingFinalizeRef = useRef<Promise<void> | null>(null);
   const restartingRef = useRef(false);
   const prevUidRef = useRef<string | null>(null);
 
   const clearAccountLocalState = useCallback(() => {
     activeDebriefRunIdRef.current = null;
+    pendingFinalizeRef.current = null;
     game.setRunSession(null);
     if (game.mode !== 'hangar' && game.mode !== 'boot') game.quitToHangar();
     clearCloudState();
@@ -177,7 +179,7 @@ export default function App() {
         if (session) {
           game.setRunSession(null);
           const codexDiscovered = [...saveStore.get().scannedObstacles];
-          void finalizeRunCloud(session.runId, session.nonce, { ...run, codexDiscovered })
+          const finalizeTask = finalizeRunCloud(session.runId, session.nonce, { ...run, codexDiscovered })
             .then(({ result, player }) => {
               const newlyUnlockedDefs = ACHIEVEMENTS.filter((a) => result.achievements.includes(a.id));
               if (!result.flagged) {
@@ -221,7 +223,13 @@ export default function App() {
                   },
                 };
               });
+            })
+            .finally(() => {
+              if (pendingFinalizeRef.current === finalizeTask) {
+                pendingFinalizeRef.current = null;
+              }
             });
+          pendingFinalizeRef.current = finalizeTask;
         }
       },
       onScan: (s) => { flushSync(() => setScan(s)); },
@@ -339,14 +347,27 @@ export default function App() {
   const handleLinkGoogle = useCallback(async () => {
     const user = auth.currentUser;
     if (!user) return;
+    // Already linked via Google in Auth (e.g. previous upgrade dialog cancelled or reloaded)
+    if (user.providerData.some((p) => p.providerId === 'google.com')) {
+      setCallsignMode('upgrade-guest');
+      return;
+    }
     try {
       await linkWithPopup(user, googleProvider);
       setCallsignMode('upgrade-guest');
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/credential-already-in-use') {
+      if (code === 'auth/provider-already-linked') {
+        setCallsignMode('upgrade-guest');
+        return;
+      }
+      if (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use') {
         const cred = GoogleAuthProvider.credentialFromError(err as Parameters<typeof GoogleAuthProvider.credentialFromError>[0]);
-        setConflictCred(cred);
+        if (cred) {
+          setConflictCred(cred);
+          return;
+        }
+        showFirebaseErrorToast(err, 'Akun Google Sudah Terdaftar');
         return;
       }
       showFirebaseErrorToast(err, 'Gagal Menghubungkan Google');
@@ -441,6 +462,9 @@ export default function App() {
   const toHangar = useCallback(async (focus?: ShipId) => {
     setHangarFocus(focus ?? null);
     game.quitToHangar();
+    if (pendingFinalizeRef.current) {
+      await pendingFinalizeRef.current;
+    }
     const uid = auth.currentUser?.uid;
     if (uid) {
       try {
@@ -458,6 +482,9 @@ export default function App() {
     setRestarting(true);
     const shipId = game.r.shipId;
     try {
+      if (pendingFinalizeRef.current) {
+        await pendingFinalizeRef.current;
+      }
       const session = await startRunCloud(shipId);
       activeDebriefRunIdRef.current = null;
       game.setRunSession(session);
