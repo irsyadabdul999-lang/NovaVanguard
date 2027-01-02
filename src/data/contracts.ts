@@ -44,7 +44,8 @@ export function newContract(save: SaveData, excludeTemplateIds: string[] = []): 
   const level = Math.max(0, save.stats.totalRuns);
   const owned = save.unlocked;
   const pool = CONTRACT_TEMPLATES.filter((t) => !excludeTemplateIds.includes(t.id) && (!t.needsShip || owned.length > 0));
-  const tpl = (pool.length > 0 ? pool : CONTRACT_TEMPLATES)[Math.floor(Math.random() * Math.max(1, pool.length))];
+  const candidates = pool.length > 0 ? pool : CONTRACT_TEMPLATES;
+  const tpl = candidates[Math.floor(Math.random() * candidates.length)];
   const steps = Math.min(4, Math.floor(level / 3) + Math.floor(Math.random() * 2));
   const target = Math.min(tpl.max, tpl.base + steps * tpl.step);
   const shipId: ShipId | null = tpl.needsShip ? owned[Math.floor(Math.random() * owned.length)] : null;

@@ -344,8 +344,14 @@ export function ProfileModal({
                   </div>
                 </div>
                 <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 border-t border-hairline pt-2 font-mono text-[11.5px] text-fg-2 tabular-nums">
-                  <span>Pemakaian: {featured?.usagePercent ?? 0}% ({featured?.runsCount ?? 0} misi)</span>
-                  <span>Rekor: {fmt(featured?.bestScore ?? 0)}</span>
+                  {mode === 'private' && loading && !profile ? (
+                    <span className="text-fg-3">Memuat statistik pesawat...</span>
+                  ) : (
+                    <>
+                      <span>Pemakaian: {featured?.usagePercent ?? 0}% ({featured?.runsCount ?? 0} misi)</span>
+                      <span>Rekor: {fmt(featured?.bestScore ?? 0)}</span>
+                    </>
+                  )}
                 </div>
               </section>
 

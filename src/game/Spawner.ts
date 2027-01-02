@@ -376,7 +376,7 @@ export class Spawner {
     // every rock drifts sideways while approaching → the shower reads as a diagonal rain
     const y = rand(-by, by);
     e.spawnObstacle(kind, this.showerX, y, -212, { vz: 12 + diff * 2, vx: this.showerDir * 5 });
-    if (diff > 1.8) e.spawnObstacle('rockS', -this.showerX * 0.8, clamp(-y + 1, -by, by), -216, { vz: 12, vx: -this.showerDir * 5 });
+    if (diff > 1.8) e.spawnObstacle(this.gate('rockS'), -this.showerX * 0.8, clamp(-y + 1, -by, by), -216, { vz: 12, vx: -this.showerDir * 5 });
   }
 
   private stepMinefield(): void {
@@ -437,7 +437,7 @@ export class Spawner {
       xs.forEach((x, i) => { if (i !== gap) this.engine.spawnObstacle(this.gate(kind === 'iron' ? 'rockM' : kind), x, y, -210, { vz: speedBonus }); });
       if (double) {
         const gap2 = (gap + randInt(1, 3)) % 4;
-        xs.forEach((x, i) => { if (i !== gap2) this.engine.spawnObstacle('rockM', x, -y, -232, { vz: speedBonus }); });
+        xs.forEach((x, i) => { if (i !== gap2) this.engine.spawnObstacle(this.gate('rockM'), x, -y, -232, { vz: speedBonus }); });
       }
     } else {
       const ys = [-by * 0.7, -by * 0.23, by * 0.23, by * 0.7];

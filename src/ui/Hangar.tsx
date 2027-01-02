@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Award, BookOpen, Check, ChevronRight, Hand, Loader2, Lock, Mouse, Save, Settings, Trophy } from 'lucide-react';
 import { SHIPS, getShip } from '../data/ships';
 import type { ShipColorsTuple, ShipDef, ShipId } from '../types';
-import { pendingClaims, setShipColors as setLocalShipColors, usePlayerDoc, useSave } from '../game/Save';
+import { pendingClaims, usePlayerDoc, useSave } from '../game/Save';
 import { purchaseShip, saveShipColors as saveShipColorsCloud, selectShip as selectShipCloud } from '../lib/api';
 import { showFirebaseErrorToast } from '../lib/errors';
 import { game, pushToast } from '../game/instance';
@@ -304,6 +304,9 @@ function PaintBody({
           Reset Warna
         </button>
       </div>
+      {dirty && (
+        <p className="mt-2 text-[11.5px] text-coin">Perubahan warna belum disimpan — tekan Simpan Warna agar tersimpan.</p>
+      )}
     </>
   );
 }
@@ -370,14 +373,26 @@ export function Hangar({
 
   const def = getShip(selected);
   const locked = !save.unlocked.includes(selected);
-  const colors = save.colors[selected];
+  const savedColors = save.colors[selected];
+  const savedColorsKey = savedColors.join(',');
+  const [draftColors, setDraftColors] = useState<ShipColorsTuple>(() => [...savedColors] as ShipColorsTuple);
 
   useEffect(() => {
-    game.setHangarShip(selected, colors, locked);
-    setHexText([...colors]);
+    const base = save.colors[selected];
+    setDraftColors([...base] as ShipColorsTuple);
+    game.setHangarShip(selected, base, locked);
+    setHexText([...base]);
     setColorDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, locked]);
+
+  useEffect(() => {
+    if (colorDirty) return;
+    setDraftColors([...savedColors] as ShipColorsTuple);
+    setHexText([...savedColors]);
+    game.setHangarColors(savedColors);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedColorsKey]);
 
   useEffect(() => {
     codexThumbs.bind({ obstacles: game.obstacles, pickups: game.pickups });
@@ -387,19 +402,20 @@ export function Hangar({
 
   const setColor = (i: number, v: string): void => {
     if (!HEX_RE.test(v)) return;
-    const c: ShipColorsTuple = [...colors] as ShipColorsTuple;
+    const c: ShipColorsTuple = [...draftColors] as ShipColorsTuple;
     c[i] = v.toLowerCase();
-    setLocalShipColors(selected, c);
+    setDraftColors(c);
     game.setHangarColors(c);
     setHexText((h) => { const n = [...h]; n[i] = c[i]; return n; });
-    setColorDirty(true);
+    setColorDirty(c.join(',') !== savedColorsKey);
   };
 
   const applyColors = (p: ShipColorsTuple): void => {
-    setLocalShipColors(selected, p);
-    game.setHangarColors(p);
-    setHexText([...p]);
-    setColorDirty(true);
+    const next: ShipColorsTuple = [p[0].toLowerCase(), p[1].toLowerCase(), p[2].toLowerCase()];
+    setDraftColors(next);
+    game.setHangarColors(next);
+    setHexText([...next]);
+    setColorDirty(next.join(',') !== savedColorsKey);
     game.audio.playUiClick();
   };
 
@@ -407,7 +423,7 @@ export function Hangar({
     if (locked || savingColors) return;
     setSavingColors(true);
     try {
-      await saveShipColorsCloud(selected, colors);
+      await saveShipColorsCloud(selected, draftColors);
       setColorDirty(false);
       pushToast(`Skema warna ${def.name} disimpan.`, 'ok', 'Cat Tersimpan');
     } catch (err) {
@@ -419,6 +435,9 @@ export function Hangar({
 
   const pick = (id: ShipId): void => {
     game.audio.playUiClick();
+    if (id !== selected && colorDirty) {
+      pushToast('Perubahan warna sebelumnya belum disimpan dan dibatalkan.', 'info');
+    }
     setSelected(id);
     setTab('spec');
     if (save.unlocked.includes(id) && playerDoc?.selectedShipId !== id) {
@@ -450,7 +469,11 @@ export function Hangar({
     if (launching) return;
     if (locked) { pushToast('Buka pesawat ini terlebih dahulu.', 'warn'); return; }
     game.audio.playUiClick();
-    onLaunch(selected, colors);
+    if (colorDirty) {
+      game.setHangarColors(savedColors);
+      pushToast('Perubahan warna belum disimpan — misi memakai warna tersimpan.', 'info');
+    }
+    onLaunch(selected, savedColors);
   };
 
   const missing = Math.max(0, def.price - save.coins);
@@ -502,7 +525,7 @@ export function Hangar({
     ) : (
       <PaintBody
         def={def}
-        colors={colors}
+        colors={draftColors}
         hexText={hexText}
         dirty={colorDirty}
         savingColors={savingColors}

@@ -271,6 +271,7 @@ export interface HudSnapshot {
   skillCd: number;
   skillCdMax: number;
   skillActive: number;     // remaining active seconds
+  skillActiveMax: number;  // full duration of active skill phase
   dashCd: number;
   dashCdMax: number;
   buffs: ActiveBuffView[];

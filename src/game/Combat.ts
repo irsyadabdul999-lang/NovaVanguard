@@ -99,7 +99,7 @@ export function updateObstacles(e: GameEngine, dt: number): void {
         o.phase += ts;
         const ax = o.x + o.ax, ay = o.y + o.ay, bx = o.x + o.bx, by = o.y + o.by;
         if (o.state === 0) {
-          e.fx.warn(ax, ay, o.z, bx, by, o.z, '#f43f5e', o.phase / 1.2, 0.07);
+          e.fx.warn(ax, ay, o.z, bx, by, o.z, '#f43f5e', o.phase / 1.2, 0.22);
           if (o.phase >= 1.2) { o.state = 1; o.phase = 0; e.audio.playWarning(); }
         } else if (o.state === 1) {
           e.fx.beamGlow(ax, ay, o.z, bx, by, o.z, '#f43f5e', 0.32, 0.95);
@@ -114,7 +114,7 @@ export function updateObstacles(e: GameEngine, dt: number): void {
       }
       case 'comet': {
         if (o.state === 0) {
-          o.phase -= dt;
+          o.phase -= ts;
           e.fx.warn(o.x, o.y, o.z, o.x, o.y, 6, '#38bdf8', 1 - o.phase / 1.2, 0.08);
           e.fx.shockwaveFacing(o.x, o.y, 0, '#38bdf8', 1.4, 1.6, 0.05);
           if (o.phase <= 0) { o.state = 1; o.vz = 115 + ws * 0.4; e.audio.playWarning(); }
@@ -171,7 +171,7 @@ export function updateObstacles(e: GameEngine, dt: number): void {
         const d = dist2(o.x, o.y, p.x, p.y);
         if (!o.armed && live && d < 6 && Math.abs(o.z) < 12) { o.armed = true; o.phase = 0.55; e.audio.playWarning(); }
         if (o.armed) {
-          o.phase -= dt;
+          o.phase -= ts;
           if (o.phase <= 0) { explodeMine(e, o); continue; }
         }
         const light = o.parts.light as THREE.Mesh | undefined;
@@ -209,8 +209,8 @@ export function updateObstacles(e: GameEngine, dt: number): void {
     // burn DoT (a boss never gets here — it `continue`s at updateBoss above; its HP is its orbs' HP and is
     // only ever touched through hitBoss)
     if (o.burning > 0) {
-      o.burning -= dt;
-      o.hp -= 0.9 * dt;
+      o.burning -= ts;
+      o.hp -= 0.9 * ts;
       if (Math.random() < 0.25) e.particles.emit({ x: o.x + rand(-0.5, 0.5) * o.radius, y: o.y + rand(-0.5, 0.5) * o.radius, z: o.z + o.radius * 0.5, count: 1, color: '#f59e0b', color2: '#f43f5e', speed: [0.5, 2], dir: { x: 0, y: 1, z: 0 }, spread: 0.6, size: [0.15, 0.35], life: [0.3, 0.6], drift: 0.8 });
       if (o.hp <= 0) { destroyObstacle(e, o, 'bullet'); continue; }
     }
@@ -247,7 +247,7 @@ export function updateObstacles(e: GameEngine, dt: number): void {
         const bonus = e.shipDef.passive.id === 'adrenaline' ? 300 : 150;
         e.addScore(bonus);
         e.addCombo();
-        r.coins.bonus += 1;
+        e.addBonusCoins(1);
         if (e.shipDef.passive.id === 'adrenaline') r.skillCd = Math.max(0, r.skillCd - 1);
         e.audio.playNearMiss();
         e.callbacks?.onFlash('near');
@@ -339,7 +339,11 @@ export function updateBullets(e: GameEngine, dt: number): void {
       }
       if (b.aoe > 0) explodeBullet(e, b);
       b.hitIds.push(o.uid);
-      if (b.hitIds.length > 8) b.hitIds.shift();
+      if (b.hitIds.length > 8) {
+        const bMin = e.boss ? e.boss.uid * 8 : -1;
+        const drop = b.hitIds.findIndex((id) => bMin < 0 || id < bMin || id > bMin + 7);
+        if (drop >= 0) b.hitIds.splice(drop, 1);
+      }
       if (!consumeBullet(e, b, o)) break;
     }
   }
@@ -417,8 +421,8 @@ export function updateEnemyBullets(e: GameEngine, _dt: number): void {
   const live = e.mode === 'playing';
   for (const eb of e.projectiles.enemy) {
     if (!eb.active) continue;
-    // dome / chrono visuals
-    if (r.dome > 0 && dist2(eb.x, eb.y, p.x, p.y) < 5 && Math.abs(eb.z) < 5) { eb.active = false; e.particles.emit({ x: eb.x, y: eb.y, z: eb.z, count: 6, color: '#38bdf8', speed: [2, 6], size: [0.1, 0.3], life: [0.2, 0.4], drift: 0 }); continue; }
+    // dome / chrono visuals (3D sphere matches the visual dome radius 5)
+    if (r.dome > 0 && Math.hypot(eb.x - p.x, eb.y - p.y, eb.z) < 5) { eb.active = false; e.particles.emit({ x: eb.x, y: eb.y, z: eb.z, count: 6, color: '#38bdf8', speed: [2, 6], size: [0.1, 0.3], life: [0.2, 0.4], drift: 0 }); continue; }
     // can be shot down
     for (const b of e.projectiles.bullets) {
       if (!b.active) continue;
@@ -432,6 +436,7 @@ export function updateEnemyBullets(e: GameEngine, _dt: number): void {
     if (!eb.active || !live) continue;
     if (Math.abs(eb.z) > 1.2) continue;
     if (dist2(eb.x, eb.y, p.x, p.y) < eb.radius + sr) {
+      if (isInvulnerable(e)) continue;
       eb.active = false;
       if (r.buffs.has('reflective')) {
         r.buffs.delete('reflective');
@@ -442,9 +447,8 @@ export function updateEnemyBullets(e: GameEngine, _dt: number): void {
         e.float('REFLECT!', p.x, p.y + 2, 0, '#A855F7');
         continue;
       }
-      if (isInvulnerable(e)) continue;
       e.particles.emit({ x: eb.x, y: eb.y, z: eb.z, count: 10, color: '#fb923c', color2: '#f43f5e', speed: [3, 9], size: [0.12, 0.3], life: [0.2, 0.5], drift: 0.3 });
-      damagePlayer(e, 1, 'plasma');
+      damagePlayer(e, eb.dmg, 'plasma');
     }
   }
 }
@@ -557,7 +561,7 @@ export function applyBuff(e: GameEngine, id: BuffId, x: number, y: number, z: nu
     default: {
       if (id === 'repair') {
         if (r.hp < r.maxHp) { r.hp = Math.min(r.maxHp, r.hp + 1); e.float('+1 HP', x, y, z, def.color, 'md'); }
-        else { r.coins.bonus += 5; e.float('+5 KOIN', x, y, z, '#FBBF24', 'md'); }
+        else { e.addBonusCoins(5); e.float('+5 KOIN', x, y, z, '#FBBF24', 'md'); }
       } else {
         const n = randInt(10, 30);
         e.spawnCoins(x, y, z, n, 'bonus');
@@ -641,8 +645,11 @@ export function useSkill(e: GameEngine): void {
       const nodes: { x: number; y: number; z: number }[] = [];
       const struck = new Set<Obstacle>();
       for (const o of [...e.obstacles.activeList]) {
-        const d = dist2(o.x, o.y, p.x, p.y);
-        if (d > 30 || o.kind === 'gate' || o.kind === 'anomaly') continue;
+        const d3 = Math.hypot(o.x - p.x, o.y - p.y, o.z - p.z);
+        const inRange = o.kind === 'boss'
+          ? (o.z > -45 && dist2(o.x, o.y, p.x, p.y) <= 30)
+          : d3 <= 30;
+        if (!inRange || o.kind === 'gate' || o.kind === 'anomaly') continue;
         if (o.kind === 'boss') {
           // stunned: its OVERDRIVE countdown is pushed back 3 s and its weak points take a jolt
           if (!o.overdrive) o.timer = Math.min(o.timerMax, o.timer + 3);
@@ -682,6 +689,23 @@ export function useSkill(e: GameEngine): void {
   }
 }
 
+export function getSkillActiveTimer(e: GameEngine): { active: number; max: number } {
+  const r = e.r;
+  switch (e.shipDef.skill.id) {
+    case 'overdriveBarrage': return { active: Math.max(0, r.overdrive), max: 5 };
+    case 'phaseDash': return { active: Math.max(0, r.dashTime), max: 0.45 };
+    case 'aegisDome': return { active: Math.max(0, r.dome), max: 5 };
+    case 'solarFlare': return { active: Math.max(0, r.overheat), max: 5 };
+    case 'absoluteZero': return { active: Math.max(0, r.skillActive), max: 5.5 };
+    case 'supernova': return { active: Math.max(0, r.supernovaCharge), max: 0.6 };
+    case 'ghostProtocol': return { active: Math.max(0, r.phaseTime), max: 4 };
+    case 'empStorm': return { active: Math.max(0, r.overload), max: 4 };
+    case 'singularity': return { active: Math.max(0, r.vortex?.t ?? 0), max: 3.5 };
+    case 'orbitalJudgement': return { active: Math.max(0, r.orbital?.t ?? 0), max: 4 };
+    default: return { active: 0, max: Math.max(0.01, e.shipDef.skill.duration) };
+  }
+}
+
 export function updateSkillEffects(e: GameEngine, s: number): void {
   const r = e.r;
   const p = e.shipGroup.position;
@@ -718,20 +742,20 @@ export function updateSkillEffects(e: GameEngine, s: number): void {
     e.particles.emit({ x: p.x, y: p.y, z: 0, count: 70, color: '#a5f3fc', color2: '#ffffff', speed: [8, 26], size: [0.15, 0.5], life: [0.4, 0.9], drag: 1.2, drift: 0.2 });
     for (const o of [...e.obstacles.activeList]) {
       if (!o.active || o.kind === 'gate' || o.kind === 'anomaly') continue;
-      if (Math.abs(o.z) < 40 && dist2(o.x, o.y, p.x, p.y) < 11 + o.radius * 0.5) { if (o.kind === 'boss') e.hitObstacle(o, 14, null, null); else e.hitObstacle(o, 6, p.x, p.y); }
+      const zLimit = o.kind === 'boss' ? 40 : 14;
+      if (Math.abs(o.z) < zLimit && dist2(o.x, o.y, p.x, p.y) < 11 + o.radius * 0.5) { if (o.kind === 'boss') e.hitObstacle(o, 14, null, null); else e.hitObstacle(o, 6, p.x, p.y); }
     }
     e.setHitstop(0.08);
     e.shake(0.6);
     e.float('FROST NOVA', p.x, p.y + 3, 0, '#A5F3FC', 'lg');
   }
-  // Aegis dome
+  // Aegis dome (3D sphere matches the visual dome radius 5)
   if (r.dome > 0) {
     r.dome -= s;
     e.fx.setDome(p.x, p.y, 0, 5, r.colors[2], Math.min(0.5, r.dome * 2));
     for (const o of [...e.obstacles.activeList]) {
       if (o.kind === 'gate' || o.kind === 'anomaly' || o.kind === 'boss') continue;
-      const d = dist2(o.x, o.y, p.x, p.y);
-      if (d < 5 + o.radius * 0.5 && Math.abs(o.z) < 6) {
+      if (Math.hypot(o.x - p.x, o.y - p.y, o.z) < 5 + o.radius * 0.5) {
         if (o.radius < 1.0) { destroyObstacle(e, o, 'skill'); continue; }
         e.hitObstacle(o, 6 * s, o.x, o.y);
       }
@@ -749,7 +773,7 @@ export function updateSkillEffects(e: GameEngine, s: number): void {
     for (const o of [...e.obstacles.activeList]) {
       if (o.kind === 'gate' || o.kind === 'anomaly') continue;
       const d = dist2(o.x, o.y, p.x, p.y);
-      if (d > r.flare.prev && d <= r.flare.r && Math.abs(o.z) < 70) {
+      if (d > r.flare.prev && d <= r.flare.r && Math.abs(o.z) < (o.kind === 'boss' ? 40 : 32)) {
         if (FRAGILE.includes(o.kind)) destroyObstacle(e, o, 'skill');
         else { o.burning = Math.max(o.burning, 4); if (o.kind === 'boss') e.hitObstacle(o, 3, null, null); else e.hitObstacle(o, 3, o.x, o.y); }
       }
@@ -775,7 +799,7 @@ export function updateSkillEffects(e: GameEngine, s: number): void {
       e.particles.emit({ x: p.x, y: p.y, z: 0, count: 120, color: '#d946ef', color2: '#ffffff', speed: [10, 40], size: [0.2, 0.7], life: [0.4, 1], drag: 1.5, drift: 0.2 });
       for (const o of [...e.obstacles.activeList]) {
         if (o.kind === 'gate' || o.kind === 'anomaly') continue;
-        if (o.z > -80) { if (o.kind === 'boss') e.hitObstacle(o, 15, null, null); else destroyObstacle(e, o, 'skill'); }
+        if (dist2(o.x, o.y, p.x, p.y) < 34 + o.radius && o.z > -50) { if (o.kind === 'boss') e.hitObstacle(o, 15, null, null); else destroyObstacle(e, o, 'skill'); }
       }
       for (const c of e.projectiles.drainEnemyProjectiles()) e.spawnCoins(c.x, c.y, c.z, 1, 'bonus');
       e.setHitstop(0.12);
@@ -831,13 +855,14 @@ export function updateSkillEffects(e: GameEngine, s: number): void {
     const base = -18 + prog * 36;
     for (let i = 0; i < 3; i++) {
       const px = base + (i - 1) * 9;
-      e.fx.beamGlow(px, -16, -12, px, 16, -12, r.colors[2], 0.75, 0.9);
-      e.fx.beam(px, -16, -12, px, 16, -12, '#ffffff', 0.25, 1);
+      e.fx.beamGlow(px, -16, -12, px, 16, -12, r.colors[2], 0.9, 0.9);
+      e.fx.beam(px, -16, -12, px, 16, -12, '#ffffff', 0.3, 1);
+      e.fx.beam(px, -16, -31, px, 16, -31, r.colors[2], 0.95, 0.3);
       for (const o of [...e.obstacles.activeList]) {
         if (o.kind === 'gate' || o.kind === 'anomaly') continue;
-        if (Math.abs(o.x - px) < 1.4 + o.radius * 0.5 && o.z > -80 && o.z < 8) { if (o.kind === 'boss') e.hitObstacle(o, 22 * s, null, null); else destroyObstacle(e, o, 'skill'); }
+        if (Math.abs(o.x - px) < 0.95 + o.radius * 0.5 && o.z > -40 && o.z < 4) { if (o.kind === 'boss') e.hitObstacle(o, 22 * s, null, null); else destroyObstacle(e, o, 'skill'); }
       }
-      for (const eb of e.projectiles.enemy) if (eb.active && Math.abs(eb.x - px) < 1.6) { eb.active = false; e.spawnCoins(eb.x, eb.y, eb.z, 1, 'bonus'); }
+      for (const eb of e.projectiles.enemy) if (eb.active && Math.abs(eb.x - px) < 1.0 && eb.z > -40 && eb.z < 4) { eb.active = false; e.spawnCoins(eb.x, eb.y, eb.z, 1, 'bonus'); }
     }
     if (r.orbital.t <= 0) { r.orbital = null; e.shake(0.3); }
   }
@@ -882,7 +907,7 @@ export function destroyObstacle(e: GameEngine, o: Obstacle, cause: Cause, noLoot
   let cat: 'base' | 'crystal' | 'boss' | 'bonus' = 'base';
   let amount = o.coins;
   if (kind === 'crystal') { amount = randInt(10, 20); cat = 'crystal'; e.float('GOLDEN GEODE!', x, y, z, '#FBBF24', 'lg'); }
-  if (o.burning > 0 && e.shipDef.passive.id === 'coronaBurn') { r.coins.bonus += 1; }
+  if (o.burning > 0 && e.shipDef.passive.id === 'coronaBurn') { e.addBonusCoins(1); }
   e.spawnCoins(x, y, z, amount, cat);
   // buff drops
   const luck = e.shipDef.passive.id === 'celestialLuck' ? 1.25 : 1;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Award, Check, Copy, Home, Loader2, Orbit, Play, RotateCcw, Settings, ShieldAlert, Trophy } from 'lucide-react';
 import type { DebriefMeta } from '../game/GameEngine';
 import type { RunStats, ShipId } from '../types';
@@ -15,6 +15,7 @@ export function PauseMenu({ onResume, onRestart, onQuit }: { onResume: () => voi
   const [settings, setSettings] = useState(false);
   const [confirm, setConfirm] = useState<null | 'quit' | 'restart'>(null);
   const [showContracts, setShowContracts] = useState(false);
+  const save = useSave();
   const hud = game.getHud();
   const coins = hud?.coins ?? 0;
   const score = hud?.score ?? 0;
@@ -68,7 +69,7 @@ export function PauseMenu({ onResume, onRestart, onQuit }: { onResume: () => voi
               <div className="mt-4 border-t border-hairline lg:hidden">
                 <button type="button" onClick={() => { game.audio.playUiClick(); setShowContracts((v) => !v); }} aria-expanded={showContracts}
                   className="flex h-11 w-full cursor-pointer items-center justify-between font-ui text-[13px] font-medium text-fg-2 hover:text-fg">
-                  <span>Kontrak aktif ({hud ? 3 : 0})</span><span className="font-display text-[14px]">{showContracts ? '−' : '+'}</span>
+                  <span>Kontrak aktif ({save.contracts.length})</span><span className="font-display text-[14px]">{showContracts ? '−' : '+'}</span>
                 </button>
                 {showContracts && <ContractsPanel className="pb-1" />}
               </div>
@@ -112,17 +113,27 @@ export function ReviveOffer({
   onEnd: () => void;
 }) {
   const [t, setT] = useState(seconds);
+  const leftRef = useRef(seconds);
   useEffect(() => {
-    const start = performance.now();
+    leftRef.current = seconds;
+    setT(seconds);
+  }, [seconds]);
+  useEffect(() => {
+    if (busy) return;
+    let last = performance.now();
     let raf = 0;
     const tick = (): void => {
-      const left = Math.max(0, seconds - (performance.now() - start) / 1000);
+      const now = performance.now();
+      const dt = (now - last) / 1000;
+      last = now;
+      const left = Math.max(0, leftRef.current - dt);
+      leftRef.current = left;
       setT(left);
       if (left > 0) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [seconds]);
+  }, [busy]);
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center bg-backdrop p-4">
       <div className="panel animate-rise w-full max-w-[420px] p-6">
@@ -214,8 +225,9 @@ export function Debrief({ run, meta, restarting = false, onRetry, onHangar }: {
       ? (['Misi Dihentikan', 'var(--accent-primary)'] as const)
       : (['Misi Diulang', 'var(--accent-primary)'] as const);
   const shipDef = game.shipDef;
-  const canUnlock = ship !== null && save.coins >= ship.price;
-  const unlockPct = ship ? clampPct(save.coins / Math.max(1, ship.price)) : 100;
+  const displayCoins = meta.verifying && !meta.flagged ? save.coins + run.coins.total : save.coins;
+  const canUnlock = ship !== null && displayCoins >= ship.price;
+  const unlockPct = ship ? clampPct(displayCoins / Math.max(1, ship.price)) : 100;
 
   // koin run ini. Hadiah kontrak / achievement tidak masuk di sini: keduanya dibayar hanya lewat tombol [Klaim]
   const breakdown: { label: string; value: number }[] = [
@@ -264,7 +276,9 @@ export function Debrief({ run, meta, restarting = false, onRetry, onHangar }: {
         <Brand subtitle="3D Endless Space Shooter · Ringkasan Progres" className="hidden sm:flex" />
         <Brand compact className="sm:hidden" />
         <div className="flex items-center gap-5">
-          <span className="inline-flex items-center gap-2 font-mono text-[15px] text-coin"><CoinIcon size={14} />{fmt(save.coins)}</span>
+          <span className="inline-flex items-center gap-2 font-mono text-[15px] text-coin" title={meta.verifying ? 'Estimasi saldo setelah verifikasi' : 'Saldo koin'}>
+            <CoinIcon size={14} />{meta.verifying ? `~${fmt(displayCoins)}` : fmt(displayCoins)}
+          </span>
           <span className="hidden items-center gap-2 font-mono text-[15px] text-fg sm:inline-flex"><Award size={15} className="text-coin" />{fmt(save.highScore)}</span>
         </div>
       </div>
@@ -344,7 +358,12 @@ export function Debrief({ run, meta, restarting = false, onRetry, onHangar }: {
               </span>
             ))}
             {!meta.flagged && breakdown.length > 0 && <span className="text-fg-3">→</span>}
-            <span className="font-ui text-fg-3">Saldo</span> <span className="inline-flex items-center gap-1.5 text-coin"><CoinIcon size={11} />{fmt(save.coins)}</span>
+            <span className="font-ui text-fg-3">Saldo</span>{' '}
+            <span className="inline-flex items-center gap-1.5 text-coin">
+              <CoinIcon size={11} />
+              {meta.verifying ? `~${fmt(displayCoins)}` : fmt(displayCoins)}
+              {meta.verifying && <Loader2 size={11} className="animate-spin text-accent" />}
+            </span>
           </span>
         </div>
 
@@ -366,7 +385,7 @@ export function Debrief({ run, meta, restarting = false, onRetry, onHangar }: {
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
                 <span className="font-ui text-[14px] font-medium text-fg"><span className="font-mono text-fg-2">{ship.code}</span> {ship.name}</span>
                 <span className={`font-mono text-[13px] ${canUnlock ? 'text-perm' : 'text-fg-2'}`}>
-                  {canUnlock ? <>Siap dibuka · {fmt(save.coins)} / {fmt(ship.price)}</> : <>{fmt(save.coins)} / {fmt(ship.price)} · kurang {fmt(ship.price - save.coins)}</>}
+                  {canUnlock ? <>Siap dibuka · {fmt(displayCoins)} / {fmt(ship.price)}</> : <>{fmt(displayCoins)} / {fmt(ship.price)} · kurang {fmt(ship.price - displayCoins)}</>}
                 </span>
                 <TextLink onClick={() => onHangar(ship.id)}>Ke Hangar →</TextLink>
               </div>
@@ -393,6 +412,7 @@ export function Debrief({ run, meta, restarting = false, onRetry, onHangar }: {
                 ) : n.kind === 'ach' ? (
                   <ClaimButton
                     reward={n.reward}
+                    disabled={meta.verifying}
                     onClaim={async () => {
                       const res = await claimAchievementCloud(n.id);
                       return res.reward;
@@ -402,6 +422,7 @@ export function Debrief({ run, meta, restarting = false, onRetry, onHangar }: {
                 ) : (
                   <ClaimButton
                     reward={n.reward}
+                    disabled={meta.verifying}
                     onClaim={async () => {
                       const res = await claimContractCloud(n.id);
                       return res.reward;

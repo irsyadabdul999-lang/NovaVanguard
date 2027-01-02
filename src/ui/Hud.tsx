@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Poin
 import { Gauge, Pause, Volume2, VolumeX, Zap } from 'lucide-react';
 import type { ActiveBuffView, FloatText, HudSnapshot, ScanInfo } from '../types';
 import { game } from '../game/instance';
+import { GameEngine } from '../game/GameEngine';
 import { useSave, updateSettings } from '../game/Save';
 import { CoinIcon, fmt, fmtTime, GameButton, KeyCap, IconButton } from './primitives';
 import { BUFF_ICON, SHORT_SKILL } from './icons';
@@ -12,7 +13,6 @@ import type { SkillId } from '../types';
 export type FlashKind = 'near' | 'hit' | 'heal' | 'skill' | 'boss';
 const FLASH_CLASS: Record<FlashKind, string> = { near: 'flash-near', hit: 'flash-hit', heal: 'flash-heal', skill: 'flash-skill', boss: 'flash-boss' };
 const C = { accent: 'var(--accent-primary)', coin: 'var(--sem-coin)', perm: 'var(--sem-permanent)', temp: 'var(--sem-temp)', sit: 'var(--sem-situational)', danger: 'var(--sem-danger)', fg: 'var(--text-primary)', muted: 'var(--text-muted)' };
-const SCAN_DURATION = 2.2; // GameEngine.SCAN_DURATION (real seconds)
 
 export const isTouchDevice = (): boolean => typeof window !== 'undefined' && (('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || window.matchMedia('(pointer: coarse)').matches);
 
@@ -55,15 +55,21 @@ function ReticleLayer() {
 export function ScanCallout({ scan }: { scan: ScanInfo | null }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [cardH, setCardH] = useState(96);
+  const [vp, setVp] = useState(() => ({ vw: window.innerWidth, vh: window.innerHeight }));
+  useEffect(() => {
+    const onResize = (): void => setVp({ vw: window.innerWidth, vh: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   // report the real card size (text wraps / animates) so the engine keeps it clear of the reticle, HUD and ship
   useLayoutEffect(() => {
     const el = cardRef.current;
     if (!el) return;
     game.reportScanCardSize(el.offsetWidth, el.offsetHeight); // offset* ignore the rise-in transform
     setCardH(el.offsetHeight);
-  }, [!!scan, scan?.key]);
+  }, [!!scan, scan?.key, vp.vw, vp.vh]);
   if (!scan) return null;
-  const vw = window.innerWidth, vh = window.innerHeight;
+  const { vw, vh } = vp;
   const px = scan.x * vw, py = scan.y * vh;
   const narrow = vw < 640;
   const cardW = narrow ? Math.min(300, vw * 0.78) : 352;
@@ -108,7 +114,7 @@ export function ScanCallout({ scan }: { scan: ScanInfo | null }) {
           </div>
         </div>
         {/* hairline hitung mundur: kapan call-out menutup sendiri */}
-        <div className="absolute inset-x-0 bottom-0 h-px bg-fg-3/30"><div className="h-full bg-accent" style={{ width: `${Math.min(100, (scan.remaining / SCAN_DURATION) * 100)}%` }} /></div>
+        <div className="absolute inset-x-0 bottom-0 h-px bg-fg-3/30"><div className="h-full bg-accent" style={{ width: `${Math.min(100, (scan.remaining / GameEngine.SCAN_DURATION) * 100)}%` }} /></div>
       </div>
     </div>
   );
@@ -206,7 +212,8 @@ export function Hud({ hud, scan, onPause }: { hud: HudSnapshot; scan: ScanInfo |
   const shortSkill = SHORT_SKILL[game.shipDef.skill.id] ?? hud.skillName;
   const hpPct = (hud.hp / hud.maxHp) * 100;
   const hpColor = hpPct > 50 ? C.perm : hpPct > 30 ? C.coin : C.danger;
-  const skillRatio = hud.skillActive > 0 ? hud.skillActive / 5 : 1 - hud.skillCd / hud.skillCdMax;
+  const skillDur = Math.max(0.01, hud.skillActiveMax || game.shipDef.skill.duration);
+  const skillRatio = hud.skillActive > 0 ? Math.min(1, hud.skillActive / skillDur) : 1 - hud.skillCd / Math.max(0.01, hud.skillCdMax);
   const dashRatio = 1 - hud.dashCd / hud.dashCdMax;
   const boss = hud.boss;
   return (

@@ -1,5 +1,4 @@
 import {
-  arrayUnion,
   collection,
   doc,
   getCountFromServer,
@@ -778,6 +777,7 @@ export async function reviveRun(
 }
 
 let codexResetDepth = 0;
+let codexResetEpoch = 0;
 const codexScansInFlight = new Set<Promise<void>>();
 
 /**
@@ -788,11 +788,26 @@ export async function persistCodexScan(key: string): Promise<void> {
   if (USE_CLOUD_FUNCTIONS || codexResetDepth > 0) return;
   const uid = auth.currentUser?.uid;
   if (!uid || !key) return;
+  const startEpoch = codexResetEpoch;
   const task = (async () => {
     try {
-      await updateDoc(doc(db, 'players', uid), {
-        codexDiscovered: arrayUnion(key),
-        updatedAt: Date.now(),
+      await runTransaction(db, async (tx) => {
+        if (codexResetDepth > 0 || startEpoch !== codexResetEpoch) return;
+        const playerRef = doc(db, 'players', uid);
+        const publicRef = doc(db, 'public_profiles', uid);
+        const pSnap = await tx.get(playerRef);
+        if (!pSnap.exists()) return;
+        const current = pSnap.data() as CloudPlayerDoc;
+        const existing = Array.isArray(current.codexDiscovered) ? current.codexDiscovered : [];
+        if (existing.includes(key) || existing.length >= 50) return;
+        const nextCodex = [...existing, key];
+        const next: CloudPlayerDoc = {
+          ...current,
+          codexDiscovered: nextCodex,
+          updatedAt: Date.now(),
+        };
+        tx.set(playerRef, next);
+        tx.set(publicRef, buildPublicProfile(next));
       });
     } catch (err) {
       console.warn('[API] persistCodexScan failed:', err);
@@ -1326,6 +1341,7 @@ export async function claimContract(
 
 export async function resetCodex(): Promise<CloudPlayerDoc> {
   codexResetDepth += 1;
+  codexResetEpoch += 1;
   try {
     if (USE_CLOUD_FUNCTIONS) {
       const res = await httpsCallable<void, { player: CloudPlayerDoc }>(functions, 'resetCodex')();

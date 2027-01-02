@@ -136,7 +136,7 @@ export function sanitizeStats(raw: unknown, fallback?: Partial<{ totalRuns: numb
     totalCoins: Math.floor(num(st.totalCoins, fallback?.totalCoinsEarned ?? 0)),
     bossesKilled,
     maxCombo: Math.max(1, Math.floor(num(st.maxCombo, 1))),
-    bestTime: num(st.bestTime, fallback?.bestTimeSec ?? 0),
+    bestTime: Math.floor(num(st.bestTime, fallback?.bestTimeSec ?? 0)),
     nearMisses: Math.floor(num(st.nearMisses, 0)),
     eventsSurvived: Math.floor(num(st.eventsSurvived, 0)),
     contractsDone: Math.floor(num(st.contractsDone, 0)),
@@ -249,6 +249,12 @@ class SaveStore {
       ? doc.claimedAchievements.filter((a): a is string => typeof a === 'string' && achievements.includes(a))
       : [];
 
+    const sameUser = !this.playerDoc || this.playerDoc.uid === doc.uid;
+    const docTopRuns = (doc as CloudPlayerDoc & { topRuns?: TopRun[] }).topRuns;
+    const topRuns = Array.isArray(docTopRuns) && docTopRuns.length > 0
+      ? docTopRuns.slice(0, 5)
+      : (sameUser ? [...this.data.topRuns] : []);
+
     const next: SaveData = {
       coins: Math.max(0, Math.floor(Number.isFinite(doc.coins) ? doc.coins : 0)),
       unlocked,
@@ -262,7 +268,7 @@ class SaveStore {
       stats,
       scannedObstacles: scanned,
       contracts: sanitizeContracts(doc.contracts, unlocked),
-      topRuns: [],
+      topRuns,
     };
     ensureContracts(next);
     this.data = next;
@@ -393,7 +399,6 @@ export function recordScan(key: string): boolean {
   saveStore.update((d) => {
     if (d.scannedObstacles.includes(key)) return;
     d.scannedObstacles.push(key);
-    d.stats.totalCoins += SCAN_REWARD;
   });
   return true;
 }
@@ -435,7 +440,7 @@ export function commitRun(run: RunStats): RunCommitResult {
     d.stats.totalKills += kills;
     d.stats.bossesKilled += run.bossKills;
     d.stats.maxCombo = Math.max(d.stats.maxCombo, run.maxCombo);
-    d.stats.bestTime = Math.max(d.stats.bestTime, run.time);
+    d.stats.bestTime = Math.max(d.stats.bestTime, Math.floor(run.time));
     d.stats.nearMisses += run.nearMisses;
     d.stats.eventsSurvived += run.eventsSurvived;
     for (const v of run.bossVariantsKilled) d.stats.bossVariantKills[v] = (d.stats.bossVariantKills[v] ?? 0) + 1;

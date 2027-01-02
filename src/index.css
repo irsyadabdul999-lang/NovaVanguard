@@ -59,6 +59,7 @@
   --color-on-accent: var(--accent-on-primary);
   --color-coin: var(--sem-coin);
   --color-perm: var(--sem-permanent);
+  --color-permanent: var(--sem-permanent);
   --color-temp: var(--sem-temp);
   --color-sit: var(--sem-situational);
   --color-danger: var(--sem-danger);

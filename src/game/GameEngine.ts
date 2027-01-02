@@ -33,8 +33,8 @@ import { WeaponReticle } from './WeaponReticle';
 import { weaponVolley, type VolleyItem } from './Volley';
 import { saveStore } from './Save';
 import {
-  applyBuff, areaDamage, destroyObstacle, dropBuff, shipRadius, updateBuffs, updateBullets, updateEnemyBullets,
-  updateObstacles, updatePickups, updateSkillEffects, useSkill,
+  applyBuff, areaDamage, destroyObstacle, dropBuff, getSkillActiveTimer, shipRadius, updateBuffs, updateBullets,
+  updateEnemyBullets, updateObstacles, updatePickups, updateSkillEffects, useSkill,
 } from './Combat';
 import { bossArmourAt, bossNodeAt, closestLiveNode, hitBoss, nodeId, nodeWorld, spawnBoss, strikeNode, bossName, type NodePoint } from './Boss';
 
@@ -81,6 +81,8 @@ export interface DebriefMeta {
   finishedContracts: ContractClaim[];
   /** the 3 active contracts as they stand after the run (progress reflects this run; finished ones wait for "Klaim") */
   contracts: ActiveContract[];
+  /** achievement IDs already toasted mid-run so cloud finalization will not duplicate toasts */
+  toastedAchIds?: string[];
 }
 
 export interface DroneUnit {
@@ -113,6 +115,7 @@ export interface RunState {
   maxedIds: Set<BuffId>;
   /** Debrief coin breakdown: achievements awarded live during the run / coins paid for Revive */
   liveAchCoins: number; reviveSpent: number;
+  liveAchIds: string[];
   time: number; wave: number; sector: number; worldSpeed: number;
   slowFactor: number; slowTimer: number;
   flare: { r: number; prev: number; max: number } | null;
@@ -145,9 +148,11 @@ export interface RunState {
 function createRun(shipId: ShipId, colors: ShipColorsTuple): RunState {
   // the HUD is live from the first launch frame: it must show the selected ship's hull from the start
   // (a hardcoded 4 made the Phantom read "4 / 4" for the launch animation, then snap to "2 / 2")
-  const shipMaxHp = getShip(shipId).maxHp + (getShip(shipId).passive.id === 'bulkhead' ? 2 : 0);
+  const def = getShip(shipId);
+  const shipMaxHp = def.maxHp + (def.passive.id === 'bulkhead' ? 2 : 0);
+  const shieldRegen = def.passive.id === 'bulkhead' ? 25 : 0;
   return {
-    hp: shipMaxHp, maxHp: shipMaxHp, shieldCharges: 0, shieldRegen: 0, invuln: 0,
+    hp: shipMaxHp, maxHp: shipMaxHp, shieldCharges: 0, shieldRegen, invuln: 0,
     score: 0, scoreFrac: 0, comboKills: 0, comboMult: 1, comboTimer: 0,
     coins: { base: 0, crystal: 0, boss: 0, bonus: 0, total: 0 },
     buffs: new Map(), skillCd: 0, skillActive: 0, skillWasReady: true, dashCd: 0, dashTime: 0, dashDir: { x: 0, y: 0 }, dashRoll: 0,
@@ -158,7 +163,7 @@ function createRun(shipId: ShipId, colors: ShipColorsTuple): RunState {
     bossFlawless: 0, magmaChainMax: 0, magmaChainCur: 0, eventsSurvived: 0,
     burnKills: 0, ghostKills: 0, rechargeProcs: 0, crystalKills: 0, mineDamage: 0,
     situationalPicked: 0, droneKills: 0, bossTiersKilled: [], bossVariantsKilled: [], maxedIds: new Set<BuffId>(),
-    liveAchCoins: 0, reviveSpent: 0,
+    liveAchCoins: 0, reviveSpent: 0, liveAchIds: [],
     time: 0, wave: 1, sector: 1, worldSpeed: 24, slowFactor: 1, slowTimer: 0,
     flare: null, supernovaCharge: 0, vortex: null, orbital: null, dome: 0, phaseTime: 0,
     rechargeKills: 0, coinCombo: 0, coinComboTimer: 0,
@@ -204,11 +209,16 @@ export class GameEngine {
   settings: GameSettings = { ...DEFAULT_SETTINGS };
   // ── run bookkeeping ──
   private isRunFinalized = false;
+  private revivePending = false;
   private highScoreAtStart = 0;
   private recordBroken = false;
   runSession: RunSessionInfo | null = null;
   private lastBossKillsCkpt = 0;
   private lastEventsCkpt = 0;
+
+  setRevivePending(pending: boolean): void {
+    this.revivePending = pending;
+  }
 
   setRunSession(session: { runId: string; nonce: string; serverStartedAt: number } | null): void {
     this.runSession = session
@@ -751,6 +761,7 @@ export class GameEngine {
     this.shipDef = getShip(r.shipId);
     r.maxHp = this.shipDef.maxHp + (this.shipDef.passive.id === 'bulkhead' ? 2 : 0);
     r.hp = r.maxHp;
+    r.shieldRegen = this.shipDef.passive.id === 'bulkhead' ? 25 : 0;
     r.worldSpeed = 24;
     this.env.showPlatform(false);
     this.shipGroup.position.set(0, 0, 0);
@@ -761,6 +772,7 @@ export class GameEngine {
     this.input.clearQueue();
     this.deathDone = false;
     this.isRunFinalized = false;
+    this.revivePending = false;
     this.r.coinsBankedAmount = 0;
     this.highScoreAtStart = saveStore.get().highScore;
     this.recordBroken = false;
@@ -880,8 +892,10 @@ export class GameEngine {
       this.timeScale = damp(this.timeScale, 0.22, 3, dt);
       if (r.dyingT > 1.2 && !this.deathDone) { this.deathDone = true; this.afterDeath(); }
     } else if (this.mode === 'revive') {
-      r.reviveT -= dt;
-      if (r.reviveT <= 0) this.endRun();
+      if (!this.revivePending) {
+        r.reviveT -= dt;
+        if (r.reviveT <= 0) this.endRun();
+      }
     }
     updateObstacles(this, sdt);
     updateBullets(this, sdt);
@@ -1092,9 +1106,10 @@ export class GameEngine {
     if (this.beamSoundTimer <= 0) { this.audio.playShoot(r.shipId); this.beamSoundTimer = 0.18; this.fireFeedback(); this.ship?.triggerRecoil?.(0.45); }
     const dmg = this.shipDef.weapon.damage * this.damageMult() * (r.overdrive > 0 ? 1.6 : 1) * (heat ? 1.5 : 1) * s;
     let burstAt: { x: number; y: number; z: number } | null = null;
+    const reach = (0.35 + wide * 0.5) * (heat ? 1.3 : 1);
     for (const o of this.obstacles.activeList) {
       if (o.radius <= 0 && o.kind !== 'gate') continue;
-      const reach = 0.35 + wide * 0.5;
+      if (o.z > -1.2 || o.z < -160) continue;
       if (Math.hypot(o.x - px, o.y - py) < o.radius + reach) {
         if (!this.hitObstacle(o, dmg, px, py, true, reach)) continue; // a boss: the beam is on its armour, not on an orb
         const aim = this.aimPoint(o, px, py);
@@ -1154,7 +1169,7 @@ export class GameEngine {
   nearestExcept(x: number, y: number, z: number, max: number, skip: Set<Obstacle>): Obstacle | null {
     let best: Obstacle | null = null, bd = max * max;
     for (const o of this.obstacles.activeList) {
-      if (skip.has(o) || o.radius <= 0) continue;
+      if (skip.has(o) || o.radius <= 0 || o.kind === 'anomaly' || o.kind === 'gate') continue;
       const d = (o.x - x) ** 2 + (o.y - y) ** 2 + (o.z - z) ** 2 * 0.3;
       if (d < bd) { bd = d; best = o; }
     }
@@ -1164,7 +1179,7 @@ export class GameEngine {
   findTarget(x: number, y: number, z: number, max: number): Obstacle | null {
     let best: Obstacle | null = null, bd = max * max;
     for (const o of this.obstacles.activeList) {
-      if (o.radius <= 0 || o.z > z + 2) continue;
+      if (o.radius <= 0 || o.kind === 'anomaly' || o.kind === 'gate' || o.z > z + 2) continue;
       const d = (o.x - x) ** 2 + (o.y - y) ** 2 + (o.z - z) ** 2 * 0.3;
       if (d < bd) { bd = d; best = o; }
     }
@@ -1358,7 +1373,7 @@ export class GameEngine {
     r.maxedIds.add(id); // counts as a capped permanent for the "maxed out" achievement
     const def = getBuff(id);
     if (r.hp < r.maxHp) { r.hp++; this.float(`MAX ${def.name} → +1 HP`, x, y + 0.6, z, '#10B981', 'lg'); }
-    else { r.coins.bonus += 40; this.float(`MAX ${def.name} → +40 KOIN`, x, y + 0.6, z, '#FBBF24', 'lg'); }
+    else { this.addBonusCoins(40); this.float(`MAX ${def.name} → +40 KOIN`, x, y + 0.6, z, '#FBBF24', 'lg'); }
     this.audio.playCoin(4);
   }
 
@@ -1373,7 +1388,8 @@ export class GameEngine {
     const r = this.r;
     if (this.mode !== 'playing' || r.dashCd > 0 || r.dashTime > 0) return;
     const ax = this.input.getAxis();
-    r.dashDir = ax.x !== 0 || ax.y !== 0 ? { x: ax.x, y: ax.y } : { x: 0, y: 0 };
+    if (ax.x === 0 && ax.y === 0) return;
+    r.dashDir = { x: ax.x, y: ax.y };
     r.dashTime = 0.3;
     r.dashCd = 2.6;
     r.invuln = Math.max(r.invuln, 0.35);
@@ -1407,12 +1423,14 @@ export class GameEngine {
       const def = getBuff(id);
       buffs.push({ id, name: def.name, category: def.category as 'permanent' | 'temporary' | 'situational', stacks: b.stacks, remaining: b.remaining, total: b.total });
     }
+    const skillTimer = getSkillActiveTimer(this);
     const snap: HudSnapshot = {
       hp: Math.max(0, r.hp), maxHp: r.maxHp, shield: r.shieldCharges,
       score: Math.floor(r.score), combo: r.comboMult, comboKills: r.comboKills, comboProgress: clamp(r.comboTimer / 4, 0, 1),
       wave: r.wave, sector: r.sector, sectorName: getSector(r.sector - 1).name,
       coins: this.runCoins(), time: r.time, speedLine: r.warp,
-      skillName: this.shipDef.skill.name, skillCd: Math.max(0, r.skillCd), skillCdMax: this.skillCdMax(), skillActive: r.skillActive,
+      skillName: this.shipDef.skill.name, skillCd: Math.max(0, r.skillCd), skillCdMax: this.skillCdMax(),
+      skillActive: skillTimer.active, skillActiveMax: skillTimer.max,
       dashCd: Math.max(0, r.dashCd), dashCdMax: 2.6,
       buffs,
       boss: this.boss && this.boss.active && this.boss.state >= 1 ? {
@@ -1442,6 +1460,11 @@ export class GameEngine {
   }
 
   runCoins(): number { const c = this.r.coins; return c.base + c.crystal + c.boss + c.bonus; }
+
+  addBonusCoins(amount: number): void {
+    this.r.coins.bonus += amount;
+    this.r.coins.total = this.runCoins();
+  }
 
   /** camera matrices of the frame being built (applyCamera moves the camera; render() would refresh them too late) */
   syncCameraMatrix(): void {
@@ -1590,12 +1613,13 @@ export class GameEngine {
     this.timeScale = 1;
     this.hitstop = 0;
     this.deathDone = false;
+    this.revivePending = false;
     this.projectiles.clearEnemy();
     const p = this.shipGroup.position;
     this.fx.shockwave(p.x, p.y, 0, '#38bdf8', 0.5, 14, 0.7);
     this.fx.shockwave(p.x, p.y, 0, '#ffffff', 0.2, 9, 0.5);
     for (const o of [...this.obstacles.activeList]) {
-      if (o.kind === 'boss' || o.kind === 'gate') continue;
+      if (o.kind === 'boss' || o.kind === 'gate' || o.kind === 'anomaly') continue;
       if (Math.hypot(o.x - p.x, o.y - p.y) < 12 && o.z > -40) destroyObstacle(this, o, 'skill', true);
     }
     this.shake(0.6);
@@ -1613,6 +1637,7 @@ export class GameEngine {
   private finalizeRun(reason: FinalizeReason): void {
     if (this.mode === 'debrief' || this.isRunFinalized) return;
     this.isRunFinalized = true;
+    this.revivePending = false;
     this.abortScan();
     this.pendingScans.length = 0;
     this.bossPull = null;
@@ -1626,19 +1651,23 @@ export class GameEngine {
     if (!hasCloudSession) {
       for (const a of res.newAchievements) this.callbacks?.onAchievement(a);
     }
+    const liveDefs = ACHIEVEMENTS.filter((a) => this.r.liveAchIds.includes(a.id));
+    const initialNewAchs = [...liveDefs, ...res.newAchievements.filter((a) => !this.r.liveAchIds.includes(a.id))];
     const next = SHIPS.filter((s) => !saveStore.get().unlocked.includes(s.id)).sort((a, b) => a.price - b.price)[0] ?? null;
     this.audio.setAmbientIntensity(0.3);
     this.callbacks?.onDebrief(run, {
-      isHighScore: res.isHighScore, isNewBestSector: res.isNewBestSector, newAchievements: res.newAchievements,
+      isHighScore: res.isHighScore, isNewBestSector: res.isNewBestSector, newAchievements: initialNewAchs,
       coinsAfter: res.coinsAfter, nextShip: next, reason, previousHigh: res.previousHigh, topRank: null,
       verifying: hasCloudSession, flagged: false, inTop10: false, verifyError: null,
       finishedContracts: res.finishedContracts, contracts: saveStore.get().contracts,
+      toastedAchIds: [...this.r.liveAchIds],
     });
   }
 
   /** Unlock an achievement mid-run. The reward is NOT paid here — it waits for the "Klaim" button (claimAchievement). */
   private award(a: AchievementDef): void {
     saveStore.update((d) => { if (!d.achievements.includes(a.id)) d.achievements.push(a.id); });
+    if (!this.r.liveAchIds.includes(a.id)) this.r.liveAchIds.push(a.id);
     this.callbacks?.onAchievement(a);
   }
 
@@ -1677,10 +1706,10 @@ export class GameEngine {
   //  Tactical Scan — first-encounter spotlight (no camera move, slow-mo in REAL time)
   // ─────────────────────────────────────────────────────────────────────────
   private static readonly SCAN_SLOW = 0.18;
-  private static readonly SCAN_DURATION = 2.2; // real seconds
+  static readonly SCAN_DURATION = 2.2; // real seconds
   private static readonly SCAN_SKIP_GUARD = 0.3; // real seconds before [LEWATI] is accepted
   private static readonly SCAN_RAMP = 4.2;        // timeScale eases back to 1 with this rate (≈ −95 % after 0.7 s real time)
-  static readonly INTRO_DELAY = 10;                // real seconds of intro gating after a call-out closes
+  static readonly INTRO_DELAY = 0;                 // no cooldown between Tactical Scan call-outs
   private static readonly INTRO_START = 4;        // real seconds of gating right after launch
   private static readonly SCAN_HOLD_MAX = 0.4;     // real seconds a call-out may be postponed for safety, at most
 
@@ -1726,9 +1755,18 @@ export class GameEngine {
     }
     // the gating clock is wall-clock: Pause stops it, Chrono Slow / Absolute Zero never stretch it
     if (this.introCooldown > 0) this.introCooldown -= realDelta;
-    if (!this.settings.tacticalScan) { this.pendingScans.length = 0; return; }
     // drop stale candidates (their object is gone before it could be scanned → not recorded, retried on its next appearance)
     this.pendingScans = this.pendingScans.filter((c) => c.active);
+    if (!this.settings.tacticalScan) {
+      for (const o of this.pendingScans) {
+        const key = this.codexKeyOf(o);
+        if (!recordScan(key)) continue;
+        void persistCodexScan(key);
+        this.addBonusCoins(SCAN_REWARD);
+      }
+      this.pendingScans.length = 0;
+      return;
+    }
     // Queue order: a hazard that is already waiting keeps its turn (the boss is scanned right after it), so a boss
     // arriving while a new hazard is on its way can never skip that hazard's call-out. Otherwise a boss jumps the
     // queue and ignores the intro window: its schedule is never held, and its scan cancels the window. (The Spawner
@@ -1754,8 +1792,7 @@ export class GameEngine {
     const key = this.codexKeyOf(o);
     if (!recordScan(key)) return; // already scanned meanwhile
     void persistCodexScan(key);
-    const r = this.r;
-    r.coins.bonus += SCAN_REWARD;
+    this.addBonusCoins(SCAN_REWARD);
     const def = isBoss ? BOSS_DEFS[o.variant] : getObstacleDef(o.kind);
     const title = isBoss ? `${def.name.toUpperCase()} — ${romanTier(o.tier)}` : String(def.name).toUpperCase();
     this.scan = { key, title, tip: def.tip ?? '', obj: o, t: 0, card: null, cardFixed: false, cardW: 0, cardH: 0 };

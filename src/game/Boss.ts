@@ -2,8 +2,15 @@ import * as THREE from 'three';
 import type { GameEngine } from './GameEngine';
 import type { Obstacle, WeakPoint } from './ObstacleFactory';
 import { BOSS_DEFS, BOSS_ATTACKS, WEAK_PER_TIER, maxTierOf, nodeHpFor, overdriveTimerFor, projSpeedFor, scoreFor, coinsFor } from '../data/bosses';
-import { damagePlayer, destroyObstacle, distToSegment, shipRadius } from './Combat';
+import { damagePlayer, destroyObstacle, shipRadius } from './Combat';
 import { clamp, damp } from './constants';
+
+/** XY point where a 3D beam from (ax,ay,az) to (bx,by,bz) crosses the ship's flight plane (z = 0). */
+function pointAtZ0(ax: number, ay: number, az: number, bx: number, by: number, bz: number): { x: number; y: number } {
+  const dz = bz - az;
+  const t = Math.abs(dz) > 1e-4 ? clamp(-az / dz, 0, 1) : 1;
+  return { x: ax + (bx - ax) * t, y: ay + (by - ay) * t };
+}
 
 /**
  * Sector bosses — four variants (Bastion / Tempest / Helios / Leviathan), each with its own MK range
@@ -162,7 +169,7 @@ function pickAttack(e: GameEngine, o: Obstacle): void {
       o.vx = w.ox * BOSS_SCALE; o.vy = w.oy * BOSS_SCALE;
       o.data = 0;
       o.ax = p.x + (o.x - p.x) * 0.05; o.ay = p.y;
-      o.state = 2; o.phase = 1.2 * fast;
+      o.state = 2; o.phase = o.age2 = 1.2 * fast;
       e.audio.playWarning();
       break;
     }
@@ -170,7 +177,7 @@ function pickAttack(e: GameEngine, o: Obstacle): void {
       const w = node();
       o.vx = w.ox * BOSS_SCALE; o.vy = w.oy * BOSS_SCALE;
       o.ax = p.x; o.ay = p.y;
-      o.state = 2; o.phase = 1.1 * fast;
+      o.state = 2; o.phase = o.age2 = 1.1 * fast;
       o.data = 1; // marks "dual": two parallel lines
       e.audio.playWarning();
       break;
@@ -226,7 +233,7 @@ function pickAttack(e: GameEngine, o: Obstacle): void {
     }
     case 'cross': {
       o.ax = p.x; o.ay = p.y;
-      o.state = 7; o.phase = 1.0 * fast;
+      o.state = 7; o.phase = o.age2 = 1.0 * fast;
       e.audio.playWarning();
       break;
     }
@@ -238,7 +245,7 @@ function pickAttack(e: GameEngine, o: Obstacle): void {
     case 'columns': {
       o.cols.length = 0;
       o.cols.push(p.x + 1.2, randAvoiding(e.boundX * 0.7, p.x));
-      o.state = 4; o.phase = 1.1 * fast;
+      o.state = 4; o.phase = o.age2 = 1.1 * fast;
       e.audio.playWarning();
       break;
     }
@@ -246,7 +253,7 @@ function pickAttack(e: GameEngine, o: Obstacle): void {
       o.cols.length = 0;
       const gap = Math.floor(Math.random() * 4);
       for (let i = 0; i < 4; i++) if (i !== gap) o.cols.push(-e.boundX * 0.75 + i * (e.boundX * 0.5));
-      o.state = 4; o.phase = 1.2 * fast;
+      o.state = 4; o.phase = o.age2 = 1.2 * fast;
       e.audio.playWarning();
       break;
     }
@@ -354,11 +361,13 @@ export function updateBoss(e: GameEngine, o: Obstacle, ts: number): void {
       o.phase -= ts;
       const ex = o.x + o.vx, ey = o.y + o.vy;
       if (o.phase > 0.45 * (o.overdrive ? 0.85 : 1)) { o.ax += (p.x - o.ax) * Math.min(1, ts * 2.5); o.ay += (p.y - o.ay) * Math.min(1, ts * 2.5); } // tracks, then locks
-      const prog = 1 - o.phase / (1.2 * (o.overdrive ? 0.7 : o.enraged ? 0.85 : 1));
-      if (o.data === 1) {
-        e.fx.warn(ex - 1.2, ey, o.z + 1, o.ax - 1.2, o.ay, 0.5, '#f43f5e', prog, 0.1);
-        e.fx.warn(ex + 1.2, ey, o.z + 1, o.ax + 1.2, o.ay, 0.5, '#f43f5e', prog, 0.1);
-      } else e.fx.warn(ex, ey, o.z + 1, o.ax, o.ay, 0.5, '#f43f5e', prog, 0.1);
+      const prog = clamp(1 - o.phase / Math.max(0.1, o.age2 || 1.2), 0, 1);
+      const half = o.data === 1 ? 1.2 : 0;
+      for (const s of o.data === 1 ? [-1, 1] : [0]) {
+        const hit = pointAtZ0(ex + s * half, ey, o.z + 1, o.ax + s * half, o.ay, 0.5);
+        e.fx.warn(ex + s * half, ey, o.z + 1, o.ax + s * half, o.ay, 0.5, '#f43f5e', prog, 0.26);
+        e.fx.shockwaveFacing(hit.x, hit.y, 0, '#f43f5e', 0.42, 0.55 + prog * 0.2, 0.06);
+      }
       if (o.phase <= 0) { o.state = 3; o.phase = 0.65 * (o.overdrive ? 1.25 : 1); e.audio.playEnemyShoot(); }
       break;
     }
@@ -367,63 +376,71 @@ export function updateBoss(e: GameEngine, o: Obstacle, ts: number): void {
       const ex = o.x + o.vx, ey = o.y + o.vy;
       const flick = 0.85 + Math.sin(o.age * 60) * 0.15;
       const half = o.data === 1 ? 1.2 : 0;
+      const sr = shipRadius(e) * 0.85;
       for (const s of o.data === 1 ? [-1, 1] : [0]) {
+        const hit = pointAtZ0(ex + s * half, ey, o.z + 1, o.ax + s * half, o.ay, 0.5);
         e.fx.beamGlow(ex + s * half, ey, o.z + 1, o.ax + s * half, o.ay, 0.5, '#f43f5e', 0.42 * flick, 0.95);
-        if (live && distToSegment(p.x, p.y, ex + s * half, ey, o.ax + s * half, o.ay) < 0.42 + shipRadius(e)) damagePlayer(e, 1, 'boss');
+        e.fx.shockwaveFacing(hit.x, hit.y, 0, '#f43f5e', 0.42, 0.62, 0.06);
+        if (live && Math.hypot(p.x - hit.x, p.y - hit.y) < 0.42 + sr) damagePlayer(e, 1, 'boss');
+        if (Math.random() < 0.5) e.particles.emit({ x: hit.x, y: hit.y, z: 0.2, count: 2, color: '#f43f5e', color2: '#ffffff', speed: [2, 7], size: [0.1, 0.3], life: [0.15, 0.35], drift: 0 });
       }
-      if (Math.random() < 0.5) e.particles.emit({ x: o.ax, y: o.ay, z: 0.3, count: 2, color: '#f43f5e', color2: '#ffffff', speed: [2, 7], size: [0.1, 0.3], life: [0.15, 0.35], drift: 0 });
       if (o.phase <= 0) { o.state = 1; o.data = 0; o.shootTimer = 2.4 * (o.overdrive ? 0.55 : 1); }
       break;
     }
-    case 4: { // vertical column warnings
+    case 4: { // vertical column warnings (drawn on the ship's z = 0 plane)
       o.phase -= ts;
-      const prog = 1 - o.phase / 1.1;
-      for (const cx of o.cols) e.fx.warn(cx, -by - 3, o.z + 2, cx, by + 3, o.z + 2, '#fb923c', prog, 0.14);
+      const prog = clamp(1 - o.phase / Math.max(0.1, o.age2 || 1.1), 0, 1);
+      for (const cx of o.cols) e.fx.warn(cx, -by - 3, 0, cx, by + 3, 0, '#fb923c', prog, 0.28);
       if (o.phase <= 0) { o.state = 5; o.phase = 0.7 * (o.overdrive ? 1.2 : 1); e.audio.playEnemyShoot(); }
       break;
     }
-    case 5: { // thermal columns
+    case 5: { // thermal columns (z = 0 plane matches hitbox)
       o.phase -= ts;
       const flick = 0.85 + Math.sin(o.age * 50) * 0.15;
+      const sr = shipRadius(e) * 0.85;
       for (const cx of o.cols) {
-        e.fx.beamGlow(cx, -by - 3, o.z + 2, cx, by + 3, o.z + 2, '#fb923c', 0.4 * flick, 0.95);
-        if (live && Math.abs(p.x - cx) < 0.45 + shipRadius(e)) damagePlayer(e, 1, 'boss');
+        e.fx.beamGlow(cx, -by - 3, 0, cx, by + 3, 0, '#fb923c', 0.44 * flick, 0.95);
+        if (live && Math.abs(p.x - cx) < 0.44 + sr) damagePlayer(e, 1, 'boss');
       }
       if (o.phase <= 0) { o.state = 1; o.shootTimer = 2.6 * (o.overdrive ? 0.55 : 1); }
       break;
     }
-    case 6: { // sweep: warn across the lane, then a beam travels along it
+    case 6: { // sweep: warn across the lane on z = 0, then a beam travels along it
       o.phase += ts;
       const warnDur = 0.8 * (o.overdrive ? 0.7 : 1);
       const y = o.ay;
       if (o.phase < warnDur) {
-        e.fx.warn(-bx - 3, y, o.z + 2, bx + 3, y, o.z + 2, '#2dd4bf', o.phase / warnDur, 0.08);
+        e.fx.warn(-bx - 3, y, 0, bx + 3, y, 0, '#2dd4bf', o.phase / warnDur, 0.22);
       } else {
         const t = (o.phase - warnDur) / 1.4;
         if (t >= 1) { o.state = 1; o.shootTimer = 2.4 * (o.overdrive ? 0.55 : 1); break; }
         const dir = o.bx2;
         const sx = -dir * (bx + 3) + dir * 2 * (bx + 3) * t;
         const flick = 0.85 + Math.sin(o.age * 60) * 0.15;
+        const sr = shipRadius(e) * 0.85;
+        const hit = pointAtZ0(sx, y, o.z + 2, sx, y, 0.5);
         e.fx.beamGlow(sx, y, o.z + 2, sx, y, 0.5, '#2dd4bf', 0.42 * flick, 0.95);
-        if (live && Math.abs(p.y - y) < 0.45 + shipRadius(e) && Math.abs(p.x - sx) < 0.9) damagePlayer(e, 1, 'boss');
-        if (Math.random() < 0.5) e.particles.emit({ x: sx, y, z: 0.3, count: 2, color: '#2dd4bf', color2: '#ffffff', speed: [2, 7], size: [0.1, 0.3], life: [0.15, 0.35], drift: 0 });
+        e.fx.shockwaveFacing(hit.x, hit.y, 0, '#2dd4bf', 0.42, 0.62, 0.06);
+        if (live && Math.hypot(p.x - hit.x, p.y - hit.y) < 0.42 + sr) damagePlayer(e, 1, 'boss');
+        if (Math.random() < 0.5) e.particles.emit({ x: hit.x, y: hit.y, z: 0.2, count: 2, color: '#2dd4bf', color2: '#ffffff', speed: [2, 7], size: [0.1, 0.3], life: [0.15, 0.35], drift: 0 });
       }
       break;
     }
-    case 7: { // cross warning at the ship's last position
+    case 7: { // cross warning at the ship's last position (z = 0 plane)
       o.phase -= ts;
-      const prog = 1 - o.phase / 1.0;
-      e.fx.warn(o.ax, -by - 3, o.z + 2, o.ax, by + 3, o.z + 2, '#2dd4bf', prog, 0.1);
-      e.fx.warn(-bx - 3, o.ay, o.z + 2, bx + 3, o.ay, o.z + 2, '#2dd4bf', prog, 0.1);
+      const prog = clamp(1 - o.phase / Math.max(0.1, o.age2 || 1.0), 0, 1);
+      e.fx.warn(o.ax, -by - 3, 0, o.ax, by + 3, 0, '#2dd4bf', prog, 0.24);
+      e.fx.warn(-bx - 3, o.ay, 0, bx + 3, o.ay, 0, '#2dd4bf', prog, 0.24);
       if (o.phase <= 0) { o.state = 8; o.phase = 0.6 * (o.overdrive ? 1.2 : 1); e.audio.playEnemyShoot(); }
       break;
     }
-    case 8: { // cross beams
+    case 8: { // cross beams (z = 0 plane matches hitbox)
       o.phase -= ts;
       const flick = 0.85 + Math.sin(o.age * 60) * 0.15;
-      e.fx.beamGlow(o.ax, -by - 3, o.z + 2, o.ax, by + 3, o.z + 2, '#2dd4bf', 0.36 * flick, 0.95);
-      e.fx.beamGlow(-bx - 3, o.ay, o.z + 2, bx + 3, o.ay, o.z + 2, '#2dd4bf', 0.36 * flick, 0.95);
-      if (live && (Math.abs(p.x - o.ax) < 0.4 + shipRadius(e) || Math.abs(p.y - o.ay) < 0.4 + shipRadius(e))) damagePlayer(e, 1, 'boss');
+      const sr = shipRadius(e) * 0.85;
+      e.fx.beamGlow(o.ax, -by - 3, 0, o.ax, by + 3, 0, '#2dd4bf', 0.38 * flick, 0.95);
+      e.fx.beamGlow(-bx - 3, o.ay, 0, bx + 3, o.ay, 0, '#2dd4bf', 0.38 * flick, 0.95);
+      if (live && (Math.abs(p.x - o.ax) < 0.38 + sr || Math.abs(p.y - o.ay) < 0.38 + sr)) damagePlayer(e, 1, 'boss');
       if (o.phase <= 0) { o.state = 1; o.shootTimer = 2.6 * (o.overdrive ? 0.55 : 1); }
       break;
     }
@@ -452,7 +469,7 @@ export function updateBoss(e: GameEngine, o: Obstacle, ts: number): void {
     case 11: { // dash: warn 0.6 s → lunge to the ship's row → radial burst
       o.phase += ts;
       if (o.phase < 0.6) {
-        e.fx.warn(o.x, o.y, o.z + 1, o.ax, o.ay, 0.5, '#fb923c', o.phase / 0.6, 0.14);
+        e.fx.warn(o.x, o.y, o.z + 1, o.ax, o.ay, o.z + 1, '#fb923c', o.phase / 0.6, 0.2);
       } else if (o.phase < 0.85) {
         const t = (o.phase - 0.6) / 0.25;
         o.x += (o.ax - o.x) * Math.min(1, t * 0.5);
@@ -539,7 +556,10 @@ function spreadBossDamage(e: GameEngine, o: Obstacle, dmg: number): WeakPoint | 
   const live = aliveNodes(o);
   if (live.length === 0) return null;
   const share = (dmg * SPREAD) / live.length;
-  for (const w of live) damageNode(e, o, w, share);
+  for (const w of live) {
+    if (!o.active) break;
+    damageNode(e, o, w, share);
+  }
   return live[0];
 }
 

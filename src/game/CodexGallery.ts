@@ -802,7 +802,20 @@ export class CodexViewer {
   show(key: string, holo: boolean, tier = 1): void {
     const cacheKey = tier > 1 ? `${key}@${tier}` : key;
     let p = viewerPreviews.get(cacheKey);
-    if (!p) { p = CodexPreview.build(key, this.sources, tier); viewerPreviews.set(cacheKey, p); }
+    if (!p) {
+      const subject = codexSubjectOf(key);
+      if (subject?.type === 'ship') {
+        for (const [k, old] of viewerPreviews) {
+          if (k !== cacheKey && k.startsWith(`ship:${subject.id}`)) {
+            if (this.current === old) { this.turntable.remove(old.root); this.current = null; }
+            old.dispose();
+            viewerPreviews.delete(k);
+          }
+        }
+      }
+      p = CodexPreview.build(key, this.sources, tier);
+      viewerPreviews.set(cacheKey, p);
+    }
     if (this.current && this.current !== p) this.turntable.remove(this.current.root);
     this.current = p;
     p.setHolo(holo);
@@ -858,6 +871,8 @@ export class CodexViewer {
     this.ac.abort();
     if (this.current) this.turntable.remove(this.current.root);
     this.current = null;
+    for (const p of viewerPreviews.values()) p.dispose();
+    viewerPreviews.clear();
     this.rig.scene.environment = null;
     this.rig.envTex.dispose();
     this.rig.pmrem.dispose();

@@ -39,7 +39,7 @@ export const SHIPS: ShipDef[] = [
     tagline: 'Jarum emas yang memangkas barisan meteor seperti sinar matahari.',
     stats: { hull: 5, speed: 6, firepower: 8, fireRate: 7, handling: 6 },
     maxHp: 4, moveSpeed: 15, hitRadius: 0.75,
-    weapon: { type: 'thermalBeam', name: 'Piercing Thermal Beam', desc: 'Sinar panas kontinu yang menembus barisan meteor dalam satu garis.', damage: 2.4, fireRate: 1 },
+    weapon: { type: 'thermalBeam', name: 'Piercing Thermal Beam', desc: 'Sinar panas kontinu yang menembus barisan meteor dalam satu garis.', damage: 4.5, fireRate: 1 },
     skill: { id: 'solarFlare', name: 'Solar Flare', desc: 'Gelombang panas melingkar yang menghanguskan meteor rapuh dan membakar sisanya. Selama 5 detik setelahnya (Solar Overheat) sinar thermal 60% lebih lebar dan 50% lebih panas.', cooldown: 16, duration: 0.8 },
     passive: { id: 'coronaBurn', name: 'Corona Burn', desc: 'Serangan memberi efek terbakar (DoT). Target yang hancur saat terbakar menjatuhkan +1 koin dan menularkan api ke target di sekitarnya.' },
     presets: [['#b45309', '#fde68a', '#fbbf24'], ['#92400e', '#fef3c7', '#f59e0b'], ['#0c4a6e', '#7dd3fc', '#38bdf8']],

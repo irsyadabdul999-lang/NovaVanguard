@@ -384,6 +384,31 @@ const PASSIVE: Record<PassiveId, (p: Pen) => void> = {
 
 // ── render + cache ──────────────────────────────────────────────────────────
 const cache = new Map<string, string>();
+let fontSynced = false;
+let fontSyncPromise: Promise<void> | null = null;
+
+function ensureFontSynced(): Promise<void> | null {
+  if (fontSynced || typeof document === 'undefined' || !document.fonts) return null;
+  if (document.fonts.check('600 12px "IBM Plex Mono"')) {
+    fontSynced = true;
+    return null;
+  }
+  if (!fontSyncPromise) {
+    fontSyncPromise = Promise.race([
+      document.fonts.ready.then(() => document.fonts.load('600 12px "IBM Plex Mono"')).then(() => undefined),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+    ])
+      .catch(() => undefined)
+      .then(() => {
+        if (!fontSynced) {
+          fontSynced = true;
+          cache.clear();
+        }
+      });
+  }
+  return fontSyncPromise;
+}
+
 /** draws once per (kind, id, size, dpr); returns a PNG data URL ('' when canvas is unavailable, e.g. SSR) */
 export function schematicUrl(kind: SchematicKind, id: string, size: number, dpr = 3): string {
   const key = `${kind}:${id}:${size}@${dpr}`;
@@ -412,15 +437,14 @@ export function schematicUrl(kind: SchematicKind, id: string, size: number, dpr 
  * so a skill is drawn once and shared). Size it with the className (h-24 w-24 …); the drawing scales with it.
  */
 export function Schematic({ kind, id, className = '', style, size = 96 }: { kind: SchematicKind; id: string; className?: string; style?: CSSProperties; size?: number }) {
-  // `tick` changes only when the cached drawings were invalidated → the memo below recomputes with the new face
+  // `tick` changes only once when the web font finishes loading → the memo below recomputes with the new face
   const [tick, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    // tags are set in IBM Plex Mono: once the web font has arrived, redraw so they no longer use the fallback face
+    const pending = ensureFontSynced();
+    if (!pending) return;
     let live = true;
-    const redraw = (): void => { if (!live) return; cache.clear(); bump(); };
-    document.fonts?.ready.then(() => document.fonts.load('600 12px "IBM Plex Mono"')).then(redraw).catch(() => undefined);
-    const t = window.setTimeout(redraw, 1500);
-    return () => { live = false; window.clearTimeout(t); };
+    void pending.then(() => { if (live) bump(); });
+    return () => { live = false; };
   }, []);
   const url = useMemo(() => schematicUrl(kind, id, size), [kind, id, size, tick]);
   return <div aria-hidden="true" className={`pointer-events-none select-none ${className}`} style={{ backgroundImage: `url(${url})`, backgroundSize: '100% 100%', backgroundRepeat: 'no-repeat', ...style }} />;

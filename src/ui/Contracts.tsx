@@ -12,18 +12,20 @@ export function ClaimButton({
   onClaim,
   label = 'Klaim',
   size = 'sm',
+  disabled = false,
   className = '',
 }: {
   reward: number;
   onClaim: () => Promise<number | null> | number | null;
   label?: string;
   size?: 'sm' | 'md' | 'lg';
+  disabled?: boolean;
   className?: string;
 }) {
   const [busy, setBusy] = useState(false);
 
   const click = async (): Promise<void> => {
-    if (busy) return;
+    if (busy || disabled) return;
     setBusy(true);
     try {
       const paid = await onClaim();
@@ -41,7 +43,7 @@ export function ClaimButton({
     <GameButton
       variant="cta-outline"
       size={size}
-      disabled={busy}
+      disabled={busy || disabled}
       className={className}
       onClick={() => void click()}
     >

@@ -114,10 +114,12 @@ export default function App() {
   const pendingFinalizeRef = useRef<Promise<void> | null>(null);
   const restartingRef = useRef(false);
   const prevUidRef = useRef<string | null>(null);
+  const toastedAchIdsRef = useRef<Set<string>>(new Set());
 
   const clearAccountLocalState = useCallback(() => {
     activeDebriefRunIdRef.current = null;
     pendingFinalizeRef.current = null;
+    toastedAchIdsRef.current.clear();
     game.setRunSession(null);
     if (game.mode !== 'hangar' && game.mode !== 'boot') game.quitToHangar();
     clearCloudState();
@@ -159,6 +161,7 @@ export default function App() {
         window.setTimeout(() => setFlash((f) => (f && f.id === id ? null : f)), 480);
       },
       onAchievement: (a: AchievementDef) => {
+        toastedAchIdsRef.current.add(a.id);
         pushToast(`${a.name} terbuka · klaim +${fmt(a.reward)} koin`, 'achievement', 'Achievement');
       },
       onToast: (msg, kind) => pushToast(msg, kind ?? 'info'),
@@ -179,17 +182,27 @@ export default function App() {
         if (session) {
           game.setRunSession(null);
           const codexDiscovered = [...saveStore.get().scannedObstacles];
+          const alreadyToasted = new Set([...(meta.toastedAchIds ?? []), ...toastedAchIdsRef.current]);
           const finalizeTask = finalizeRunCloud(session.runId, session.nonce, { ...run, codexDiscovered })
             .then(({ result, player }) => {
               const newlyUnlockedDefs = ACHIEVEMENTS.filter((a) => result.achievements.includes(a.id));
               if (!result.flagged) {
                 for (const a of newlyUnlockedDefs) {
-                  pushToast(`${a.name} terbuka · klaim +${fmt(a.reward)} koin`, 'achievement', 'Achievement');
+                  if (!alreadyToasted.has(a.id)) {
+                    toastedAchIdsRef.current.add(a.id);
+                    pushToast(`${a.name} terbuka · klaim +${fmt(a.reward)} koin`, 'achievement', 'Achievement');
+                  }
                 }
               }
               if (activeDebriefRunIdRef.current !== trackedRunId) return;
               setDebrief((prev) => {
                 if (!prev) return prev;
+                const mergedAchs = result.flagged
+                  ? []
+                  : [
+                      ...prev.meta.newAchievements,
+                      ...newlyUnlockedDefs.filter((a) => !prev.meta.newAchievements.some((x) => x.id === a.id)),
+                    ];
                 return {
                   ...prev,
                   meta: {
@@ -203,7 +216,7 @@ export default function App() {
                     inTop10: result.inTop10,
                     contracts: player.contracts,
                     finishedContracts: result.flagged ? [] : prev.meta.finishedContracts,
-                    newAchievements: result.flagged ? [] : (newlyUnlockedDefs.length > 0 ? newlyUnlockedDefs : prev.meta.newAchievements),
+                    newAchievements: mergedAchs,
                     verifyError: null,
                   },
                 };
@@ -500,7 +513,7 @@ export default function App() {
   const resume = useCallback(() => { game.resume(); }, []);
 
   const doRevive = useCallback(async () => {
-    if (reviveBusy) return;
+    if (reviveBusy || game.mode !== 'revive') return;
     const session = game.runSession;
     if (!session) {
       game.revive();
@@ -508,6 +521,7 @@ export default function App() {
     }
     setReviveBusy(true);
     setReviveError(null);
+    game.setRevivePending(true);
     try {
       await reviveRunCloud(session.runId, session.nonce);
       game.completePaidRevive();
@@ -515,11 +529,15 @@ export default function App() {
       const mapped = mapFirebaseError(err);
       setReviveError(mapped.message);
     } finally {
+      game.setRevivePending(false);
       setReviveBusy(false);
     }
   }, [reviveBusy]);
 
-  const endRun = useCallback(() => { game.endRun(); }, []);
+  const endRun = useCallback(() => {
+    if (reviveBusy) return;
+    game.endRun();
+  }, [reviveBusy]);
   const quitRun = useCallback(() => { game.abortRun('aborted'); }, []);
   const abortRestart = useCallback(() => { game.abortRun('restart'); }, []);
 

@@ -333,10 +333,10 @@ export class WeaponReticle {
     const e = this.e, r = e.r, p = e.shipGroup.position;
     const bx = p.x, by = p.y + 0.05;
     const wide = r.weaponLevel * 0.12 + (r.buffs.has('hyperBeam') ? 0.3 : 0) + (r.overdrive > 0 ? 0.25 : 0) + (r.overheat > 0 ? 0.3 : 0); // Solar Overheat widens the real beam too
-    const hitR = 0.35 + wide * 0.5;
+    const hitR = (0.35 + wide * 0.5) * (r.overheat > 0 ? 1.3 : 1);
     const aligned: Obstacle[] = [];
     for (const o of e.obstacles.activeList) {
-      if (!shootable(o) || o.z > -1.6 || o.z < -160) continue;
+      if (!shootable(o) || o.z > -1.2 || o.z < -160) continue;
       if (Math.hypot(o.x - bx, o.y - by) < o.radius + hitR) aligned.push(o);
     }
     aligned.sort((a, b) => b.z - a.z); // nearest to the ship first
